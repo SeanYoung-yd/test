@@ -1165,7 +1165,7 @@ function buildAdmin(): {
         ] },
         { key: 'approval', name: '合同审批', stageType: 'APPROVAL', enabled: true, nodes: [
           { key: 'approval-1', name: '法务审批', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-zhou'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'ALLOWED' },
-          { key: 'approval-2', name: '财务审批', order: 2, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-qi'], multiMode: 'ANY', returnMode: 'PREV_ONLY', returnTargetKeys: ['approval-1'], withdrawMode: 'DISABLED' },
+          { key: 'approval-2', name: '财务审批', order: 2, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-zhou'], multiMode: 'ANY', returnMode: 'PREV_ONLY', returnTargetKeys: ['approval-1'], withdrawMode: 'DISABLED' },
         ] },
         { key: 'sign', name: '线下签署', stageType: 'SIGN', enabled: true, nodes: [
           { key: 'sign-1', name: '用印登记', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-he'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'ALLOWED' },

@@ -100,7 +100,7 @@ export function DemoToolsPanel() {
             <span>模拟离线（请求立即失败）</span>
           </label>
           <div className="rounded-control border border-line bg-subtle px-3 py-2 text-xs text-ink-secondary">
-            <p>种子版本：<span className="font-mono">{config?.seedVersion ?? '2026-12-08.2'}</span></p>
+            <p>种子版本：<span className="font-mono">{config?.seedVersion ?? '2026-12-08.3'}</span></p>
             <p>当前模式：mock（无真实后端请求）</p>
           </div>
           <div className="flex flex-wrap gap-2">
