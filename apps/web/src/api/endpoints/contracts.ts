@@ -31,6 +31,8 @@ export interface CreateContractRequest {
 }
 
 export interface UpdateContractRequest {
+  typeId?: string;
+  orgId?: string;
   formData?: FormValues;
   mainFile?: FileRef;
   attachments?: FileRef[];

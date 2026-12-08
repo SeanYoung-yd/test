@@ -559,6 +559,18 @@ function updateContract(me: Me, id: string, raw: unknown): ContractDetail {
   if (contract.createdBy.id !== me.userId) fail('ERR-4030', 403);
   const version = Number(body.version ?? contract.lockVersion);
   if (version !== contract.lockVersion) fail('ERR-4093', 409);
+  if (typeof body.typeId === 'string' && body.typeId !== contract.typeId) {
+    const type = getDb().contractTypes.find((item) => item.id === body.typeId && item.enabled);
+    if (!type) fail('ERR-4220', 422, [{ field: 'typeId', reason: '请选择有效的合同类型' }]);
+    contract.typeId = type.id;
+    contract.typeName = type.name;
+  }
+  if (typeof body.orgId === 'string' && body.orgId !== contract.orgId) {
+    const org = getDb().orgs.find((item) => item.id === body.orgId);
+    if (!org) fail('ERR-4220', 422, [{ field: 'orgId', reason: '请选择有效组织' }]);
+    contract.orgId = org.id;
+    contract.orgName = org.name;
+  }
   if (body.formData && typeof body.formData === 'object') {
     contract.formData = { ...contract.formData, ...(body.formData as FormValues) };
     const name = contract.formData.contractName;
@@ -790,6 +802,8 @@ function completeReview(me: Me, roundId: string): ContractDetail {
   round.completedAt = demoNow();
   contract.status = 'REVIEW_COMPLETED';
   contract.stage = 'approval';
+  contract.reapprovalRequired = false;
+  contract.reapprovalSourceInstanceId = undefined;
   touch(contract);
   markTimeline(contract, 'review', 'DONE', '评审已完成');
   markTimeline(contract, 'approval', 'CURRENT', '待发起审批');
@@ -886,6 +900,7 @@ function startApproval(me: Me, contractId: string, raw: unknown): ApprovalInstan
   contract.status = 'APPROVING';
   contract.stage = 'approval';
   contract.reapprovalRequired = false;
+  contract.reapprovalSourceInstanceId = undefined;
   touch(contract);
   if (contract.currentVersionNo === 1 && !getDb().reviewRounds.some((r) => r.contractId === contractId)) {
     markTimeline(contract, 'review', 'DONE', '免评审：按流程配置直接审批');
@@ -958,6 +973,7 @@ function approvalTaskAction(me: Me, instanceId: string, taskId: string, action: 
     instance.canWithdraw = false;
     contract.status = 'REVIEW_COMPLETED';
     contract.reapprovalRequired = true;
+    contract.reapprovalSourceInstanceId = instance.id;
     markTimeline(contract, 'approval', 'EXCEPTION', `审批拒绝：${reason}`);
     closeInstanceTasks(instance.id, 'DONE');
     touch(contract);
@@ -1067,6 +1083,10 @@ function withdrawApproval(me: Me, instanceId: string, raw: unknown): ApprovalIns
   instance.finishedAt = demoNow();
   instance.canWithdraw = false;
   contract.status = 'REVIEW_COMPLETED';
+  contract.stage = 'approval';
+  // D-004 / CT-14：撤回与拒绝同口径，旧版本不得原地重提，必须先创建 vN+1。
+  contract.reapprovalRequired = true;
+  contract.reapprovalSourceInstanceId = instance.id;
   markTimeline(contract, 'approval', 'EXCEPTION', `审批撤回：${reason}`);
   closeInstanceTasks(instance.id, 'CANCELLED');
   touch(contract);
@@ -2130,7 +2150,7 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
       requirePermission(me, 'contract:update');
       if (contract.status !== 'REVIEW_COMPLETED' || !contract.reapprovalRequired) fail('ERR-4235', 422);
       contract.currentVersionNo += 1;
-      contract.reapprovalRequired = false;
+      // 与 design CT-39 对齐：编辑期间保持 reapprovalRequired=true，直到重提审批成功启动（CT-04）再清除。
       contract.status = 'DRAFT';
       contract.stage = 'draft';
       contract.changedVersionNo = 0;
@@ -2147,7 +2167,7 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
       contract.currentVersionId = reeditVersion.id;
       db.versions.push(reeditVersion);
       touch(contract);
-      markTimeline(contract, 'approval', 'EXCEPTION', '审批拒绝后创建重提版本');
+      markTimeline(contract, 'approval', 'EXCEPTION', '审批拒绝/撤回后创建重提版本');
       persistDb();
       return contract;
     }

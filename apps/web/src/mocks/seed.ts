@@ -709,7 +709,8 @@ function buildSigns(contracts: ContractDetail[]): void {
       finishedAt: status === 'COMPLETED' ? '2026-12-08T10:00:00+08:00' : undefined,
       rejectReason: opts.rejectReason,
       withdrawReason: opts.withdrawReason,
-      seal: status === 'COMPLETED' ? {
+      // 已进入“签署确认”的实例必须带用印登记，否则 confirm 会因缺少 seal 被阻断。
+      seal: completed >= 1 && status !== 'REJECTED' && status !== 'WITHDRAWN' ? {
         sealDate: '2026-12-08',
         sealType: 'CONTRACT_SEAL',
         copies: 2,
@@ -726,11 +727,12 @@ function buildSigns(contracts: ContractDetail[]): void {
   };
 
   make('ct-0011', 'WITHDRAWN', ['签署确认'], { activeIndex: 1, withdrawReason: '签署负责人临时变更，撤回后重新发起。' });
-  make('ct-0011', 'PENDING', ['签署确认'], { activeIndex: 0, previous: 'sign-ct-0011-1' });
+  // 重新发起实例从“用印登记”开始，避免 PENDING 直接落在“签署确认”而无 seal 可确认。
+  make('ct-0011', 'PENDING', ['用印登记', '签署确认'], { activeIndex: 0, previous: 'sign-ct-0011-1' });
   make('ct-0012', 'SIGNING', ['用印登记', '签署确认'], { activeIndex: 1, completed: 1 });
   make('ct-0013', 'COMPLETED', ['用印登记', '签署确认'], { activeIndex: 2, completed: 2 });
   make('ct-0026', 'REJECTED', ['签署确认'], { activeIndex: 1, rejectReason: '用印材料不齐，请补充授权委托书。' });
-  make('ct-0026', 'PENDING', ['签署确认'], { activeIndex: 0, previous: 'sign-ct-0026-1' });
+  make('ct-0026', 'PENDING', ['用印登记', '签署确认'], { activeIndex: 0, previous: 'sign-ct-0026-1' });
   make('ct-0014', 'COMPLETED', ['用印登记', '签署确认'], { completed: 2 });
   make('ct-0015', 'COMPLETED', ['用印登记', '签署确认'], { completed: 2 });
   make('ct-0016', 'COMPLETED', ['用印登记', '签署确认'], { completed: 2 });
@@ -1240,6 +1242,8 @@ function buildAdmin(): {
         { field: 'orgId', operator: 'EQ', value: 'org-north' },
       ],
     },
+    // 与 wf-7 在“保密协议 + 华北事业部”上重叠，用于演示评审发起的多流程匹配拦截（ERR-4223）。
+    { id: 'wf-10', name: '保密协议专项评审流程（多匹配演示）', code: 'WF-CONTRACT-10', bizType: 'CONTRACT', status: 'PUBLISHED', version: 1, updatedAt: '2026-12-08T09:00:00+08:00', stages: [{ key: 'review', name: '专项评审', stageType: 'REVIEW', enabled: true, nodes: [{ key: 'review-1', name: '保密协议法务评审', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-lin'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'FIRST_NODE_ONLY' }] }], conditions: [{ field: 'typeId', operator: 'EQ', value: 'type-6' }, { field: 'orgId', operator: 'EQ', value: 'org-north' }] },
     { id: 'wf-2', name: '简易审批流程', code: 'WF-APPROVAL-02', bizType: 'APPROVAL', status: 'PUBLISHED', version: 1, updatedAt: '2026-12-05T10:00:00+08:00', stages: [{ key: 'approval', name: '合同审批', stageType: 'APPROVAL', enabled: true, nodes: [{ key: 'n1', name: '法务审批', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-zhou'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'ALLOWED' }] }], conditions: [] },
     { id: 'wf-3', name: '线下签署流程', code: 'WF-SIGN-03', bizType: 'SIGN', status: 'PUBLISHED', version: 2, updatedAt: '2026-12-04T10:00:00+08:00', stages: [{ key: 'sign', name: '线下签署', stageType: 'SIGN', enabled: true, nodes: [{ key: 'n1', name: '用印登记', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-he'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'ALLOWED' }] }], conditions: [] },
     { id: 'wf-4', name: '归档审核流程', code: 'WF-ARCHIVE-04', bizType: 'ARCHIVE', status: 'DRAFT', version: 1, updatedAt: '2026-12-03T10:00:00+08:00', stages: [{ key: 'archive', name: '线上归档', stageType: 'ARCHIVE', enabled: true, nodes: [{ key: 'n1', name: '归档审核', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: [], multiMode: 'ALL', returnMode: 'PREV_ONLY', returnTargetKeys: [], withdrawMode: 'ALLOWED' }] }], conditions: [] },

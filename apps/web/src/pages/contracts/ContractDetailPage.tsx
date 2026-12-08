@@ -335,8 +335,12 @@ export function ContractDetailPage() {
         {contract.reapprovalRequired ? (
           <div className="flex flex-wrap items-center gap-2 rounded-control border border-warning bg-warning-bg px-3 py-2 text-sm text-warning" role="status">
             <History className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1">审批被拒绝或撤回：旧版本只读，必须先创建 vN+1 重提版本，才能重新发起审批。</span>
-            <Button size="sm" onClick={() => setConfirm({ kind: 'createReedit', title: '创建重提版本', description: '将生成 vN+1 草稿版本，原版本保持只读。是否继续？', reasonRequired: false, confirmLabel: '创建重提版本' })} disabled={!action('createReedit').enabled} disabledReason={action('createReedit').reason}>创建重提版本</Button>
+            <span className="min-w-0 flex-1">
+              {contract.status === 'REVIEW_COMPLETED'
+                ? '审批被拒绝或撤回：旧版本只读，必须先创建 vN+1 重提版本，才能重新发起审批。'
+                : '当前为审批拒绝/撤回后生成的重提草稿（vN+1）；修改完成后可直接重新发起审批，旧版本保持只读。'}
+            </span>
+            {contract.status === 'REVIEW_COMPLETED' ? <Button size="sm" onClick={() => setConfirm({ kind: 'createReedit', title: '创建重提版本', description: '将生成 vN+1 草稿版本，原版本保持只读。是否继续？', reasonRequired: false, confirmLabel: '创建重提版本' })} disabled={!action('createReedit').enabled} disabledReason={action('createReedit').reason}>创建重提版本</Button> : null}
           </div>
         ) : null}
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">

@@ -55,3 +55,26 @@ export const ERROR_MESSAGES: Record<string, string> = {
 export function errorMessage(code: string): string {
   return ERROR_MESSAGES[code] ?? ERROR_MESSAGES['ERR-5000'];
 }
+
+export interface DescribedError {
+  message: string;
+  details: string[];
+  code?: string;
+}
+
+/** 把 ApiError.details[].reason 展开为可读文本，避免页面只显示“业务规则不满足”。 */
+export function describeError(cause: unknown): DescribedError {
+  if (cause instanceof ApiError) {
+    const details = (cause.details ?? [])
+      .map((detail) => detail.field ? `${detail.field}：${detail.reason}` : detail.reason)
+      .filter((text): text is string => Boolean(text));
+    return { message: cause.message || errorMessage(cause.code), details, code: cause.code };
+  }
+  if (cause instanceof Error) return { message: cause.message, details: [] };
+  return { message: '操作失败，请稍后重试', details: [] };
+}
+
+export function describeErrorText(cause: unknown): string {
+  const described = describeError(cause);
+  return [described.message, ...described.details].filter(Boolean).join('；');
+}

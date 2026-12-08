@@ -43,7 +43,7 @@ export function DemoToolsProvider({ children }: { children: ReactNode }) {
       delayMs: 300,
       fault: 'NONE',
       offline: false,
-      seedVersion: '2026-12-08.3',
+      seedVersion: '2026-12-08.5',
       mockMode: true,
     });
   }, []);

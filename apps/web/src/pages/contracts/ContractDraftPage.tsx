@@ -21,6 +21,7 @@ import { Card, SectionCard } from '@/components/ui/Card';
 import { DEFAULT_FORM_SCHEMA, DEFAULT_FORM_VALUES, contractSchema } from '@/domain/contractForm';
 import type { ContractFormValues } from '@/domain/contractForm';
 import { calcAmounts, formatMoney, sumMoney, toRatioPercent } from '@/domain/money';
+import { describeErrorText } from '@/domain/apiError';
 import { qk } from '@/lib/queryKeys';
 
 interface PlanModalState {
@@ -83,6 +84,13 @@ export function ContractDraftPage() {
     retry: false,
   });
 
+  const reviewMatchQuery = useQuery({
+    queryKey: ['contract', id ?? 'new', 'workflow-match', 'REVIEW'],
+    queryFn: () => contractsApi.workflowMatch(id as string, 'REVIEW'),
+    enabled: reviewOpen && isEdit,
+    retry: false,
+  });
+
   const {
     register,
     handleSubmit,
@@ -98,6 +106,7 @@ export function ContractDraftPage() {
   });
 
   const contract = contractQuery.data;
+  const reviewMatchBlocked = reviewMatchQuery.isLoading || Boolean(reviewMatchQuery.error) || (reviewMatchQuery.data ? !reviewMatchQuery.data.allowed : false);
   const readonly = isEdit && Boolean(contract) && (contract?.status !== 'DRAFT' || contract?.createdBy.id !== me?.userId);
   const formSchema = contract?.formSchema ?? DEFAULT_FORM_SCHEMA;
   const amount = watch('amount');
@@ -197,6 +206,8 @@ export function ContractDraftPage() {
       const formData = values as unknown as Record<string, FormValue>;
       if (isEdit && contract) {
         const updated = await contractsApi.update(contract.id, {
+          typeId,
+          orgId,
           formData,
           mainFile: mainFile ?? undefined,
           attachments,
@@ -206,6 +217,7 @@ export function ContractDraftPage() {
         queryClient.setQueryData(qk.contract(contract.id), updated);
         await queryClient.invalidateQueries({ queryKey: ['contracts'] });
         await queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+        await queryClient.invalidateQueries({ queryKey: ['contract', contract.id, 'workflow-match'] });
         justSavedRef.current = true;
         setLocalDirty(false);
         reset(values);
@@ -224,6 +236,7 @@ export function ContractDraftPage() {
       });
       await queryClient.invalidateQueries({ queryKey: ['contracts'] });
       await queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      await queryClient.invalidateQueries({ queryKey: ['contract', created.id, 'workflow-match'] });
       justSavedRef.current = true;
       setLocalDirty(false);
       success('合同草稿已创建');
@@ -274,6 +287,8 @@ export function ContractDraftPage() {
     try {
       const latest = await contractsApi.detail(contract.id);
       const updated = await contractsApi.update(contract.id, {
+        typeId,
+        orgId,
         formData: conflictValues as unknown as Record<string, FormValue>,
         mainFile: mainFile ?? undefined,
         attachments,
@@ -338,6 +353,13 @@ export function ContractDraftPage() {
     const savedId = await persist(values);
     if (!savedId) return;
     try {
+      // D-005：发起前按最新保存内容做流程唯一匹配预检；0 条/多条均不得提交。
+      const match = await contractsApi.workflowMatch(savedId, 'REVIEW');
+      queryClient.setQueryData(['contract', savedId, 'workflow-match', 'REVIEW'], match);
+      if (!match.allowed) {
+        setReviewError([match.message, ...match.matched.map((item) => `候选流程：${item.name}（${item.code} v${item.version}）`)].filter(Boolean).join('；'));
+        return;
+      }
       await reviewsApi.start(savedId, reviewerIds);
       setReviewOpen(false);
       await queryClient.invalidateQueries({ queryKey: ['contracts'] });
@@ -346,7 +368,7 @@ export function ContractDraftPage() {
       success('评审已发起，已通知评审人');
       navigate(`/contracts/${savedId}/review`);
     } catch (cause) {
-      setReviewError(cause instanceof Error ? cause.message : '发起评审失败');
+      setReviewError(describeErrorText(cause));
     }
   });
 
@@ -528,8 +550,8 @@ export function ContractDraftPage() {
       ) : null}
 
       <PageBody className="pb-24 md:pb-4">
-        <div className="grid gap-4 xl:grid-cols-12">
-          <div className={mode === 'form' ? 'space-y-4 xl:col-span-8' : 'space-y-3 xl:col-span-8'}>
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+          <div className={mode === 'form' ? 'min-w-0 space-y-4 xl:col-span-8' : 'min-w-0 space-y-3 xl:col-span-8'}>
             <SectionCard title="合同类型与组织" description="合同分类固定为普通合同；变更能力为 P1，本期未开放" id="section-type">
               <div className="grid gap-4 md:grid-cols-2">
                 <Select label="合同类型" required value={typeId} onChange={(event) => { setTypeId(event.target.value); markDirty(); }} options={(typesQuery.data ?? []).map((type) => ({ value: type.id, label: type.name }))} placeholder="请选择合同类型" disabled={readonly} />
@@ -653,13 +675,13 @@ export function ContractDraftPage() {
             </SectionCard>
           </div>
 
-          <aside className="xl:col-span-4" aria-label="起草摘要与操作">{summaryCard}</aside>
+          <aside className="min-w-0 xl:col-span-4" aria-label="起草摘要与操作">{summaryCard}</aside>
         </div>
       </PageBody>
 
       <div className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-line bg-surface p-3 md:hidden" style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' }}>
         <Button block variant="secondary" onClick={() => { void onSave(); }} loading={saving} disabled={readonly} icon={<Save className="h-4 w-4" aria-hidden="true" />}>保存草稿</Button>
-        {contract?.status === 'DRAFT' ? <Button block onClick={() => setReviewOpen(true)} disabled={readonly || !mainFile} icon={<Send className="h-4 w-4" aria-hidden="true" />}>发起评审</Button> : null}
+        {contract?.status === 'DRAFT' ? <Button block onClick={() => { setReviewError(''); setReviewOpen(true); }} disabled={readonly || !mainFile} icon={<Send className="h-4 w-4" aria-hidden="true" />}>发起评审</Button> : null}
       </div>
 
       <Modal
@@ -693,14 +715,32 @@ export function ContractDraftPage() {
         open={reviewOpen}
         onClose={() => setReviewOpen(false)}
         title="发起评审"
-        description="选择评审人后，系统校验主文件与流程匹配，并生成评审任务。"
+        description="选择评审人后，系统先校验合同类型/组织是否唯一匹配已发布评审流程，再生成评审任务。"
         footer={(
           <>
             <Button variant="secondary" onClick={() => setReviewOpen(false)}>取消</Button>
-            <Button onClick={() => { void openReview(); }} loading={saving}>确认发起</Button>
+            <Button onClick={() => { void openReview(); }} loading={saving} disabled={reviewMatchBlocked} disabledReason={reviewMatchQuery.error ? '流程匹配校验失败，请重试' : reviewMatchQuery.data && !reviewMatchQuery.data.allowed ? '未满足流程唯一匹配，不能发起评审' : undefined}>确认发起</Button>
           </>
         )}
       >
+        <div className="mb-4 space-y-2 text-sm" aria-live="polite">
+          {reviewMatchQuery.isLoading ? <p className="text-ink-secondary" role="status">正在校验评审流程匹配…</p> : null}
+          {reviewMatchQuery.error ? <p className="rounded-control border border-danger bg-danger-bg px-3 py-2 text-danger" role="alert">{describeErrorText(reviewMatchQuery.error)}</p> : null}
+          {reviewMatchQuery.data ? (
+            reviewMatchQuery.data.allowed ? (
+              <p className="rounded-control border border-success bg-success-bg px-3 py-2 text-success">流程唯一匹配：{reviewMatchQuery.data.matched[0].name}（{reviewMatchQuery.data.matched[0].code} v{reviewMatchQuery.data.matched[0].version}）</p>
+            ) : (
+              <div className="rounded-control border border-danger bg-danger-bg px-3 py-2 text-danger" role="alert">
+                <p>{reviewMatchQuery.data.message}</p>
+                {reviewMatchQuery.data.matched.length > 0 ? (
+                  <ul className="mt-1 list-disc pl-5 text-xs">
+                    {reviewMatchQuery.data.matched.map((item) => <li key={item.id}>{item.name}（{item.code} v{item.version}）{item.conditions.length > 0 ? ` · 条件：${item.conditions.join('；')}` : ''}</li>)}
+                  </ul>
+                ) : null}
+              </div>
+            )
+          ) : null}
+        </div>
         <fieldset>
           <legend className="field-label">评审人（至少 1 人）</legend>
           <div className="space-y-2">
@@ -718,7 +758,7 @@ export function ContractDraftPage() {
           </div>
           {reviewError ? <p className="field-error" role="alert">{reviewError}</p> : null}
         </fieldset>
-        <p className="mt-3 text-xs text-ink-secondary">演示中默认勾选林岚；当前流程配置为唯一匹配。</p>
+        <p className="mt-3 text-xs text-ink-secondary">演示中默认勾选林岚；流程未配置、类型/组织不匹配或匹配到多条时，确认按钮会被禁用并展示原因与候选。</p>
       </Modal>
 
       <ConfirmDialog

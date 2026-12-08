@@ -180,6 +180,8 @@ export interface ContractDetail extends ContractSummary {
   lockVersion: number;
   /** 配置允许从 DRAFT 直接发起审批（评审阶段未启用或评审免审）。 */
   directApprovalAllowed?: boolean;
+  /** 审批拒绝/撤回的来源实例；重提版本创建与提交期间用于追溯。 */
+  reapprovalSourceInstanceId?: Id;
 }
 
 export interface PerformancePlanDraft {

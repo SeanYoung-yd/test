@@ -16,6 +16,7 @@ import { Input, Select, Textarea } from '@/components/ui/FormControls';
 import { AsyncBoundary, DetailSkeleton, EmptyState, ErrorState } from '@/components/feedback/States';
 import { formatDate, formatDateTime } from '@/domain/format';
 import { hasPermission } from '@/domain/access';
+import { describeErrorText } from '@/domain/apiError';
 import { qk } from '@/lib/queryKeys';
 
 const SEAL_LABELS = { CONTRACT_SEAL: '合同章', LEGAL_SEAL: '法人章', FINANCE_SEAL: '财务章' } as const;
@@ -36,6 +37,7 @@ export function SignPage() {
   const [actionModal, setActionModal] = useState<'reject' | 'return' | 'withdraw' | null>(null);
   const [reason, setReason] = useState('');
   const [targetNodeKey, setTargetNodeKey] = useState('');
+  const [actionError, setActionError] = useState('');
   const [pending, setPending] = useState(false);
 
   const contractQuery = useQuery({ queryKey: qk.contract(id), queryFn: () => contractsApi.detail(id), enabled: Boolean(id) });
@@ -74,13 +76,16 @@ export function SignPage() {
 
   const run = async (_key: string, fn: () => Promise<unknown>, message: string) => {
     setPending(true);
+    setActionError('');
     try {
       await fn();
       await invalidate();
       success(message);
       return true;
     } catch (cause) {
-      error(cause instanceof Error ? cause.message : '操作失败');
+      const text = describeErrorText(cause);
+      setActionError(text);
+      error(text);
       return false;
     } finally {
       setPending(false);
@@ -222,6 +227,7 @@ export function SignPage() {
               <aside className="space-y-4 xl:col-span-4" aria-label="签署操作">
                 <Card className="card-pad">
                   <h2 className="text-sm font-semibold text-ink">操作</h2>
+                  {actionError ? <p className="mt-3 rounded-control border border-danger bg-danger-bg px-3 py-2 text-xs text-danger" role="alert">{actionError}</p> : null}
                   <div className="mt-3 space-y-2">
                     {instance.status === 'PENDING' && canHandle ? <Button block onClick={() => { void startHandle(); }} loading={pending} icon={<PenLine className="h-4 w-4" aria-hidden="true" />}>开始办理</Button> : null}
                     {instance.status === 'SIGNING' && canHandle && activeNode?.name === '用印登记' ? <Button block onClick={() => setSealOpen(true)} icon={<Stamp className="h-4 w-4" aria-hidden="true" />}>用印登记确认</Button> : null}
