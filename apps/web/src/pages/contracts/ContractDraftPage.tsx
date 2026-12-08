@@ -6,7 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, FileText, ListPlus, Pencil, Plus, Save, Send, Trash2 } from 'lucide-react';
 import Decimal from 'decimal.js';
-import { contractsApi, libraryApi, metaApi, reviewsApi } from '@/api';
+import { ApiError, approvalsApi, contractsApi, libraryApi, metaApi, reviewsApi } from '@/api';
 import type { FileRef, FormValue, PerformancePlanDraft, UserRef } from '@/api/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
@@ -68,7 +68,20 @@ export function ContractDraftPage() {
   const [reviewError, setReviewError] = useState('');
   const [planModal, setPlanModal] = useState<PlanModalState>({ index: null, open: false, draft: EMPTY_PLAN, errors: {} });
   const [deletePlanIndex, setDeletePlanIndex] = useState<number | null>(null);
+  const [conflictOpen, setConflictOpen] = useState(false);
+  const [conflictValues, setConflictValues] = useState<ContractFormValues | null>(null);
+  const [conflictMessage, setConflictMessage] = useState('');
+  const [conflictPending, setConflictPending] = useState(false);
+  const [approvalOpen, setApprovalOpen] = useState(false);
+  const [approvalError, setApprovalError] = useState('');
   const justSavedRef = useRef(false);
+
+  const approvalMatchQuery = useQuery({
+    queryKey: ['contract', id ?? 'new', 'workflow-match', 'APPROVAL'],
+    queryFn: () => contractsApi.workflowMatch(id as string, 'APPROVAL'),
+    enabled: approvalOpen && isEdit,
+    retry: false,
+  });
 
   const {
     register,
@@ -169,7 +182,7 @@ export function ContractDraftPage() {
     return true;
   };
 
-  const persist = async (values: ContractFormValues): Promise<string | null> => {
+  const persist = async (values: ContractFormValues, options?: { version?: number; silentConflict?: boolean }): Promise<string | null> => {
     if (!typeId) {
       error('请选择合同类型');
       return null;
@@ -188,7 +201,7 @@ export function ContractDraftPage() {
           mainFile: mainFile ?? undefined,
           attachments,
           plans,
-          version: contract.lockVersion,
+          version: options?.version ?? contract.lockVersion,
         });
         queryClient.setQueryData(qk.contract(contract.id), updated);
         await queryClient.invalidateQueries({ queryKey: ['contracts'] });
@@ -196,7 +209,7 @@ export function ContractDraftPage() {
         justSavedRef.current = true;
         setLocalDirty(false);
         reset(values);
-        success('草稿保存成功');
+        if (!options?.silentConflict) success('草稿保存成功');
         return updated.id;
       }
       const created = await contractsApi.create({
@@ -216,12 +229,101 @@ export function ContractDraftPage() {
       success('合同草稿已创建');
       return created.id;
     } catch (cause) {
+      if (cause instanceof ApiError && cause.code === 'ERR-4093' && !options?.silentConflict) {
+        setConflictValues(values);
+        setConflictMessage(cause.message);
+        setConflictOpen(true);
+        return null;
+      }
       error(cause instanceof Error ? cause.message : '保存失败，请重试');
       return null;
     } finally {
       setSaving(false);
     }
   };
+
+  const reloadAfterConflict = async () => {
+    if (!contract) return;
+    setConflictPending(true);
+    try {
+      const latest = await contractsApi.detail(contract.id);
+      queryClient.setQueryData(qk.contract(contract.id), latest);
+      setTypeId(latest.typeId);
+      setOrgId(latest.orgId);
+      setMainFile(latest.mainFile);
+      setAttachments(latest.attachments);
+      setPlans(latest.plans);
+      reset(latest.formData as unknown as ContractFormValues);
+      justSavedRef.current = true;
+      setLocalDirty(false);
+      setConflictOpen(false);
+      setConflictValues(null);
+      void contractQuery.refetch();
+      success('已重新加载服务器最新草稿；本地未保存修改已丢弃');
+    } catch (cause) {
+      setConflictMessage(cause instanceof Error ? cause.message : '重新加载失败，请重试');
+    } finally {
+      setConflictPending(false);
+    }
+  };
+
+  const keepMyChanges = async () => {
+    if (!contract || !conflictValues) return;
+    setConflictPending(true);
+    setConflictMessage('');
+    try {
+      const latest = await contractsApi.detail(contract.id);
+      const updated = await contractsApi.update(contract.id, {
+        formData: conflictValues as unknown as Record<string, FormValue>,
+        mainFile: mainFile ?? undefined,
+        attachments,
+        plans,
+        version: latest.lockVersion,
+      });
+      queryClient.setQueryData(qk.contract(contract.id), updated);
+      await queryClient.invalidateQueries({ queryKey: ['contracts'] });
+      await queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      justSavedRef.current = true;
+      setLocalDirty(false);
+      setConflictOpen(false);
+      setConflictValues(null);
+      reset(conflictValues);
+      void contractQuery.refetch();
+      success('已保留本地修改，并按最新版本号覆盖保存');
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === 'ERR-4093') {
+        setConflictMessage('保存期间数据再次被更新，请重新加载或再次选择保留修改。');
+      } else {
+        setConflictMessage(cause instanceof Error ? cause.message : '保存失败，请重试');
+      }
+    } finally {
+      setConflictPending(false);
+    }
+  };
+
+  const startDirectApproval = handleSubmit(async (values) => {
+    if (!isEdit || !contract) {
+      setApprovalError('请先保存草稿，再按配置直接发起审批');
+      return;
+    }
+    if (approvalMatchQuery.data && !approvalMatchQuery.data.allowed) {
+      setApprovalError(approvalMatchQuery.data.message ?? '流程匹配失败');
+      return;
+    }
+    const savedId = await persist(values);
+    if (!savedId) return;
+    try {
+      await approvalsApi.start(savedId);
+      await queryClient.invalidateQueries({ queryKey: ['contracts'] });
+      await queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      await queryClient.invalidateQueries({ queryKey: ['taskCounts'] });
+      setApprovalOpen(false);
+      success('已按流程配置直接发起审批');
+      navigate(`/contracts/${savedId}/approval`);
+    } catch (cause) {
+      setApprovalError(cause instanceof Error ? cause.message : '发起审批失败');
+    }
+  });
 
   const onSave = handleSubmit(async (values) => {
     const savedId = await persist(values);
@@ -274,8 +376,8 @@ export function ContractDraftPage() {
     markDirty();
   };
 
-  if (isEdit && contractQuery.isLoading) return <><PageHeader title="合同起草" /><DetailSkeleton /></>;
-  if (isEdit && contractQuery.error) return <><PageHeader title="合同起草" /><ErrorState error={contractQuery.error} onRetry={() => { void contractQuery.refetch(); }} /></>;
+  if (isEdit && contractQuery.isLoading && !contract) return <><PageHeader title="合同起草" /><DetailSkeleton /></>;
+  if (isEdit && contractQuery.error && !contract) return <><PageHeader title="合同起草" /><ErrorState error={contractQuery.error} onRetry={() => { void contractQuery.refetch(); }} /></>;
 
   if (!me || orgs.length === 0) {
     return (
@@ -386,6 +488,9 @@ export function ContractDraftPage() {
         {contract?.status === 'DRAFT' ? (
           <Button block variant="secondary" onClick={() => { setReviewError(''); setReviewOpen(true); }} disabled={readonly || !mainFile} disabledReason={!mainFile ? '请先选择模板或上传主合同' : undefined} icon={<Send className="h-4 w-4" aria-hidden="true" />}>发起评审</Button>
         ) : null}
+        {contract?.status === 'DRAFT' && contract.directApprovalAllowed ? (
+          <Button block variant="secondary" onClick={() => { setApprovalError(''); setApprovalOpen(true); }} disabled={readonly} icon={<Send className="h-4 w-4" aria-hidden="true" />}>{contract.currentVersionNo > 1 ? '重新发起审批' : '按配置直接审批'}</Button>
+        ) : null}
         {contract ? <Link to={`/contracts/${contract.id}`} className="block"><Button block variant="ghost" icon={<ArrowLeft className="h-4 w-4" aria-hidden="true" />}>返回详情</Button></Link> : null}
       </div>
       <p className="mt-3 text-xs text-ink-secondary">当前为前端 mock 演示，文件仅登记元数据，不解析真实正文。</p>
@@ -406,6 +511,14 @@ export function ContractDraftPage() {
         )}
         meta={contract ? <StatusBadge status={contract.status} reapprovalRequired={contract.reapprovalRequired} /> : undefined}
       />
+
+      {isEdit && contractQuery.error && contract ? (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-control border border-warning bg-warning-bg px-3 py-2 text-sm text-warning" role="alert">
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">当前展示缓存草稿：{contractQuery.error instanceof Error ? contractQuery.error.message : '刷新失败'}。保存时将校验最新版本号，冲突会弹出处理选项。</span>
+          <Button size="sm" variant="secondary" onClick={() => { void contractQuery.refetch(); }}>重试刷新</Button>
+        </div>
+      ) : null}
 
       {readonly ? (
         <div className="mb-4 flex items-start gap-2 rounded-control border border-warning bg-warning-bg px-3 py-2 text-sm text-warning" role="status">
@@ -626,6 +739,50 @@ export function ContractDraftPage() {
         tone="danger"
         onConfirm={() => { if (blocker.state === 'blocked') blocker.proceed(); }}
       />
+
+      <Modal
+        open={conflictOpen}
+        onClose={() => setConflictOpen(false)}
+        title="检测到版本冲突（409）"
+        description="该合同已被他人更新，服务器版本号与本页不一致。请选择如何处理本地未保存的修改。"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => { void reloadAfterConflict(); }} loading={conflictPending}>重新加载（丢弃本地修改）</Button>
+            <Button onClick={() => { void keepMyChanges(); }} loading={conflictPending}>保留我的修改</Button>
+          </>
+        )}
+      >
+        <div className="space-y-3 text-sm">
+          <p className="rounded-control border border-danger bg-danger-bg px-3 py-2 text-danger" role="alert">{conflictMessage || '数据已被他人更新，请重新加载'}</p>
+          <p className="text-ink-secondary">“重新加载”会拉取服务器最新草稿并清空本页未保存内容；“保留我的修改”会读取最新锁版本后重试保存，仅覆盖本页正在编辑的草稿字段。</p>
+          <p className="text-xs text-ink-secondary">关闭弹窗不会丢失本地内容，可继续编辑后再保存；再次保存仍会走版本冲突校验。</p>
+        </div>
+      </Modal>
+
+      <Modal
+        open={approvalOpen}
+        onClose={() => setApprovalOpen(false)}
+        title={contract && contract.currentVersionNo > 1 ? '重新发起审批（vN+1）' : '按配置直接审批'}
+        description="当前合同匹配到免评审审批流程或为重提版本；确认后将跳过评审直接进入审批。"
+        footer={<><Button variant="secondary" onClick={() => setApprovalOpen(false)}>取消</Button><Button onClick={() => { void startDirectApproval(); }} loading={saving} disabled={approvalMatchQuery.data ? !approvalMatchQuery.data.allowed : false}>确认发起</Button></>}
+      >
+        <div className="space-y-3 text-sm">
+          {approvalMatchQuery.isLoading ? <p className="text-ink-secondary" role="status">正在校验流程配置…</p> : null}
+          {approvalMatchQuery.error ? <p className="text-danger" role="alert">{approvalMatchQuery.error instanceof Error ? approvalMatchQuery.error.message : '流程校验失败'}</p> : null}
+          {approvalMatchQuery.data ? (
+            approvalMatchQuery.data.allowed ? (
+              <p className="rounded-control border border-success bg-success-bg px-3 py-2 text-success">流程唯一匹配：{approvalMatchQuery.data.matched[0].name}（{approvalMatchQuery.data.matched[0].code} v{approvalMatchQuery.data.matched[0].version}）</p>
+            ) : (
+              <div className="rounded-control border border-danger bg-danger-bg px-3 py-2 text-danger">
+                <p>{approvalMatchQuery.data.message}</p>
+                {approvalMatchQuery.data.matched.length > 0 ? <ul className="mt-1 list-disc pl-5 text-xs">{approvalMatchQuery.data.matched.map((item) => <li key={item.id}>{item.name}（{item.code}）</li>)}</ul> : null}
+              </div>
+            )
+          ) : null}
+          {approvalError ? <p className="field-error" role="alert">{approvalError}</p> : null}
+          <p className="text-xs text-ink-secondary">审批节点与处理人来自匹配流程；审批通过后版本号不变。</p>
+        </div>
+      </Modal>
     </>
   );
 }

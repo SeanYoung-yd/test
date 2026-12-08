@@ -2,6 +2,7 @@ import { forwardRef } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useNetworkStatus } from '@/contexts/NetworkStatusContext';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'outline';
 type Size = 'sm' | 'md' | 'lg';
@@ -13,6 +14,8 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: ReactNode;
   disabledReason?: string;
   block?: boolean;
+  /** 离线时仍允许点击（如演示工具重置、重试入口）。 */
+  allowOffline?: boolean;
 }
 
 const variantClass: Record<Variant, string> = {
@@ -30,11 +33,16 @@ const sizeClass: Record<Size, string> = {
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'primary', size = 'md', loading = false, icon, disabledReason, block, className, children, disabled, title, ...rest },
+  { variant = 'primary', size = 'md', loading = false, icon, disabledReason, block, allowOffline = false, className, children, disabled, title, ...rest },
   ref,
 ) {
-  const isDisabled = Boolean(disabled || loading);
-  const reasonId = disabledReason ? `reason-${rest.id ?? rest.name ?? 'button'}` : undefined;
+  const { offline } = useNetworkStatus();
+  const childText = typeof children === 'string' ? children : Array.isArray(children) ? children.filter((child) => typeof child === 'string').join('') : '';
+  const isMutationLabel = /保存|提交|发起|确认|登记|完成|停用|删除|作废|转交|加签|通过|拒绝|退回|撤回/.test(childText);
+  const blockedByNetwork = offline && !allowOffline && (rest.type === 'submit' || variant === 'primary' || variant === 'danger' || isMutationLabel);
+  const networkReason = blockedByNetwork ? '网络已断开，恢复连接后才能提交' : undefined;
+  const isDisabled = Boolean(disabled || loading || blockedByNetwork);
+  const reasonId = disabledReason || networkReason ? `reason-${rest.id ?? rest.name ?? 'button'}` : undefined;
   return (
     <>
       <button
@@ -43,7 +51,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         disabled={isDisabled}
         aria-busy={loading || undefined}
         aria-describedby={reasonId}
-        title={disabledReason ?? title}
+        title={networkReason ?? disabledReason ?? title}
         className={cn(
           'inline-flex select-none items-center justify-center whitespace-nowrap rounded-control font-medium transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700 focus-visible:outline-offset-2 disabled:cursor-not-allowed',
           variantClass[variant],
@@ -56,7 +64,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         {loading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : icon}
         {children}
       </button>
-      {disabledReason ? <span id={reasonId} className="sr-only">{disabledReason}</span> : null}
+      {disabledReason || networkReason ? <span id={reasonId} className="sr-only">{networkReason ?? disabledReason}</span> : null}
     </>
   );
 });

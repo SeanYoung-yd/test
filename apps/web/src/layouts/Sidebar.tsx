@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { NavLink } from 'react-router-dom';
 import {
@@ -80,10 +81,11 @@ interface SidebarProps {
 export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
   const { me } = useAuth();
   const isAdmin = Boolean(me?.isAdmin);
+  const panelRef = useRef<HTMLElement>(null);
   const { data: counts } = useQuery({
     queryKey: ['taskCounts'],
     queryFn: () => tasksApi.counts(),
-    enabled: Boolean(me) && !isAdmin,
+    enabled: Boolean(me),
     staleTime: 15000,
   });
   const { data: unread } = useQuery({
@@ -93,11 +95,40 @@ export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
     staleTime: 15000,
   });
 
+  // 管理员保留工作台/任务中心/消息入口（“我的合同”因无 contract:read 由权限过滤隐藏），再追加管理后台。
   const visibleGroups = groups.filter((group) => {
-    if (isAdmin) return group.title === '管理后台';
+    if (isAdmin) return group.title === undefined || group.title === '管理后台';
     if (group.adminOnly) return false;
     return true;
   });
+
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const panel = panelRef.current;
+    const timer = window.setTimeout(() => {
+      panel?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    }, 20);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || !panel) return;
+      const nodes = Array.from(panel.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+        .filter((element) => !element.hasAttribute('disabled') && element.getClientRects().length > 0);
+      if (nodes.length === 0) return;
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileOpen]);
 
   return (
     <>
@@ -106,6 +137,9 @@ export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
       ) : null}
       <aside
         id="app-sidebar"
+        ref={panelRef}
+        role={mobileOpen ? 'dialog' : undefined}
+        aria-modal={mobileOpen || undefined}
         className={cn(
           'fixed inset-y-0 left-0 z-40 flex w-[280px] flex-col bg-brand-900 text-slate-200 transition-transform duration-200 md:w-[72px] md:translate-x-0 xl:w-60',
           mobileOpen ? 'translate-x-0' : '-translate-x-full',
@@ -118,7 +152,7 @@ export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
             <span className="block truncate text-sm font-semibold text-white">MF3 合同管理</span>
             <span className="block truncate text-[11px] text-slate-300">合同全生命周期</span>
           </span>
-          <button type="button" onClick={onClose} className="ml-auto rounded p-1 text-slate-300 hover:bg-white/10 md:hidden" aria-label="关闭导航菜单">
+          <button type="button" data-autofocus onClick={onClose} className="ml-auto rounded p-1 text-slate-300 hover:bg-white/10 md:hidden" aria-label="关闭导航菜单">
             ×
           </button>
         </div>

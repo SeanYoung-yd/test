@@ -29,6 +29,8 @@ import { TASK_TYPE_LABELS } from '@/domain/contractStatus';
 export function WorkbenchPage() {
   const { me } = useAuth();
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['dashboard'], queryFn: () => dashboardApi.summary() });
+  const canCreateContract = hasPermission(me, 'contract:create');
+  const canReadTemplates = hasPermission(me, 'template:read');
 
   if (isLoading) return <><PageHeader title="工作台" description="合同全生命周期概览" /><DashboardSkeleton /></>;
   if (error || !data) return <><PageHeader title="工作台" /><ErrorState error={error} onRetry={() => { void refetch(); }} /></>;
@@ -72,13 +74,13 @@ export function WorkbenchPage() {
       <PageHeader
         title="工作台"
         description={`当前角色：${me?.name ?? ''} · 数据范围：${me?.dataScope === 'SELF' ? '本人合同' : '参与合同'}`}
-        actions={hasPermission(me, 'contract:create') ? <Link to="/contracts/new"><Button icon={<Plus className="h-4 w-4" aria-hidden="true" />}>新建合同</Button></Link> : null}
+        actions={canCreateContract ? <Link to="/contracts/new"><Button icon={<Plus className="h-4 w-4" aria-hidden="true" />}>新建合同</Button></Link> : null}
         meta={<span>{new Date('2026-12-08T09:00:00+08:00').toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })}</span>}
       />
       <PageBody>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
           <KpiCard label="待我处理" value={data.kpis.pending} icon={<ClipboardList className="h-4 w-4" />} tone="warning" to="/tasks?status=PENDING" hint="点击进入任务中心" />
-          <KpiCard label="我的合同" value={data.kpis.myContracts} icon={<FileText className="h-4 w-4" />} tone="info" to="/contracts?tab=all" />
+          <KpiCard label="我的合同" value={data.kpis.myContracts} icon={<FileText className="h-4 w-4" />} tone="info" to="/contracts?tab=all" hint="与“我的合同”列表总数的数据范围一致" />
           <KpiCard label="评审中" value={data.kpis.reviewing} icon={<MessagesSquare className="h-4 w-4" />} tone="info" to="/contracts?tab=review&status=REVIEWING" />
           <KpiCard label="待签署" value={data.kpis.pendingSign} icon={<PenLine className="h-4 w-4" />} tone="warning" to="/contracts?tab=sign&status=PENDING_SIGN" />
           <KpiCard label="待归档" value={data.kpis.pendingArchive} icon={<Archive className="h-4 w-4" />} tone="neutral" to="/contracts?tab=archive" />
@@ -89,7 +91,7 @@ export function WorkbenchPage() {
           <div className="md:col-span-12 xl:col-span-7">
             <SectionCard title="最近合同" description="按更新时间排序，最多 8 条" actions={<Link to="/contracts" className="text-sm text-brand-700 hover:underline">查看全部</Link>}>
               {data.recentContracts.length === 0 ? (
-                <EmptyState title="暂无最近合同" description="创建第一份合同后，这里会展示最近动态。" action={<Link to="/contracts/new"><Button size="sm">新建合同</Button></Link>} />
+                <EmptyState title="暂无最近合同" description={canCreateContract ? '创建第一份合同后，这里会展示最近动态。' : '当前角色数据范围内暂无合同，可到任务中心查看待办。'} action={canCreateContract ? <Link to="/contracts/new"><Button size="sm">新建合同</Button></Link> : <Link to="/tasks"><Button size="sm" variant="secondary">前往任务中心</Button></Link>} />
               ) : (
                 <ul className="divide-y divide-line">
                   {data.recentContracts.map((contract) => (
@@ -133,12 +135,21 @@ export function WorkbenchPage() {
           <div className="md:col-span-5 xl:col-span-4">
             <SectionCard title="快捷发起" description="常用入口">
               <div className="grid grid-cols-2 gap-2">
-                <Link to="/contracts/new" className="flex flex-col items-center gap-1.5 rounded-control border border-line px-2 py-3 text-center text-xs text-ink transition-colors hover:border-brand-700 hover:bg-info-bg">
-                  <FilePlus2 className="h-5 w-5 text-brand-700" aria-hidden="true" />新建合同
-                </Link>
-                <Link to="/library/templates" className="flex flex-col items-center gap-1.5 rounded-control border border-line px-2 py-3 text-center text-xs text-ink transition-colors hover:border-brand-700 hover:bg-info-bg">
-                  <FileText className="h-5 w-5 text-brand-700" aria-hidden="true" />从模板发起
-                </Link>
+                {canCreateContract ? (
+                  <Link to="/contracts/new" className="flex flex-col items-center gap-1.5 rounded-control border border-line px-2 py-3 text-center text-xs text-ink transition-colors hover:border-brand-700 hover:bg-info-bg">
+                    <FilePlus2 className="h-5 w-5 text-brand-700" aria-hidden="true" />新建合同
+                  </Link>
+                ) : (
+                  <div className="flex flex-col items-center gap-1.5 rounded-control border border-dashed border-line px-2 py-3 text-center text-xs text-ink-muted" aria-disabled="true">
+                    <FilePlus2 className="h-5 w-5" aria-hidden="true" />新建合同
+                    <span className="text-[10px]">当前角色无起草权限</span>
+                  </div>
+                )}
+                {canReadTemplates ? (
+                  <Link to="/library/templates" className="flex flex-col items-center gap-1.5 rounded-control border border-line px-2 py-3 text-center text-xs text-ink transition-colors hover:border-brand-700 hover:bg-info-bg">
+                    <FileText className="h-5 w-5 text-brand-700" aria-hidden="true" />从模板发起
+                  </Link>
+                ) : null}
                 <Link to="/tasks" className="flex flex-col items-center gap-1.5 rounded-control border border-line px-2 py-3 text-center text-xs text-ink transition-colors hover:border-brand-700 hover:bg-info-bg">
                   <ClipboardList className="h-5 w-5 text-brand-700" aria-hidden="true" />任务中心
                 </Link>

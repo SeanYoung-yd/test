@@ -107,11 +107,16 @@ export function SignPage() {
       setSealError(errors);
       return;
     }
-    const ok = await run('seal', () => signsApi.seal(instance.id, { ...seal, file: sealFile[0] }), '用印登记已确认');
+    const ok = await run('seal', () => signsApi.seal(instance.id, { ...seal, file: sealFile[0] }), '用印登记已确认，请进行签署确认');
     if (ok) {
       setSealOpen(false);
       setSealFile([]);
     }
+  };
+
+  const confirmSign = async () => {
+    if (!instance) return;
+    await run('confirm', () => signsApi.confirm(instance.id), '签署确认完成，合同进入签署完成');
   };
 
   const submitAction = async () => {
@@ -219,7 +224,8 @@ export function SignPage() {
                   <h2 className="text-sm font-semibold text-ink">操作</h2>
                   <div className="mt-3 space-y-2">
                     {instance.status === 'PENDING' && canHandle ? <Button block onClick={() => { void startHandle(); }} loading={pending} icon={<PenLine className="h-4 w-4" aria-hidden="true" />}>开始办理</Button> : null}
-                    {instance.status === 'SIGNING' && canHandle ? <Button block onClick={() => setSealOpen(true)} icon={<Stamp className="h-4 w-4" aria-hidden="true" />}>用印登记确认</Button> : null}
+                    {instance.status === 'SIGNING' && canHandle && activeNode?.name === '用印登记' ? <Button block onClick={() => setSealOpen(true)} icon={<Stamp className="h-4 w-4" aria-hidden="true" />}>用印登记确认</Button> : null}
+                    {instance.status === 'SIGNING' && canHandle && activeNode?.name === '签署确认' ? <Button block onClick={() => { void confirmSign(); }} loading={pending} icon={<Stamp className="h-4 w-4" aria-hidden="true" />}>签署确认（完成签署）</Button> : null}
                     {(instance.status === 'PENDING' || instance.status === 'SIGNING') && canHandle ? (
                       <>
                         <Button block variant="danger" onClick={() => setActionModal('reject')} icon={<X className="h-4 w-4" aria-hidden="true" />}>拒绝签署</Button>
@@ -235,9 +241,10 @@ export function SignPage() {
                     </div>
                   </div>
                 </Card>
-                <SectionCard title="用印说明">
-                  <p className="text-sm text-ink-secondary">一期仅支持线下签署与用印登记。拒绝、撤回、阶段内退回均必须填写原因；退回目标只能是签署阶段内前序节点。</p>
-                  <p className="mt-2 text-xs text-ink-secondary">当前任务：{currentTask?.id ?? '无'} · 处理人：{currentTask?.assignee.name ?? '—'}</p>
+                <SectionCard title="用印与签署确认说明">
+                  <p className="text-sm text-ink-secondary">一期仅支持线下签署。用印登记只提交一次，保存用印信息后流转到“签署确认”；由当前处理人执行签署确认后才进入“签署完成”。</p>
+                  <p className="mt-2 text-sm text-ink-secondary">拒绝、撤回、阶段内退回均必须填写原因；退回目标只能是签署阶段内前序节点。</p>
+                  <p className="mt-2 text-xs text-ink-secondary">当前节点：{activeNode?.name ?? '无'} · 当前任务：{currentTask?.id ?? '无'} · 处理人：{currentTask?.assignee.name ?? '—'}</p>
                 </SectionCard>
               </aside>
             </div>
@@ -252,7 +259,7 @@ export function SignPage() {
         </div>
       </Modal>
 
-      <Modal open={sealOpen} onClose={() => setSealOpen(false)} title="用印登记" description="填写用印信息并确认后，签署流程继续流转。" footer={<><Button variant="secondary" onClick={() => setSealOpen(false)}>取消</Button><Button onClick={() => { void submitSeal(); }} loading={pending}>确认用印</Button></>}>
+      <Modal open={sealOpen} onClose={() => setSealOpen(false)} title="用印登记" description="用印信息只提交一次；确认后流转到“签署确认”节点，不再重复填写用印表单。" footer={<><Button variant="secondary" onClick={() => setSealOpen(false)}>取消</Button><Button onClick={() => { void submitSeal(); }} loading={pending}>确认用印</Button></>}>
         <div className="grid gap-3 md:grid-cols-2">
           <Input label="用印日期" type="date" required value={seal.sealDate} onChange={(event) => setSeal((prev) => ({ ...prev, sealDate: event.target.value }))} error={sealError.sealDate} />
           <Select label="印章类型" required value={seal.sealType} onChange={(event) => setSeal((prev) => ({ ...prev, sealType: event.target.value as SealRegistration['sealType'] }))} options={[{ value: 'CONTRACT_SEAL', label: '合同章' }, { value: 'LEGAL_SEAL', label: '法人章' }, { value: 'FINANCE_SEAL', label: '财务章' }]} />

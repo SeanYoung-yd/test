@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock3,
   Download,
+  Eye,
   FilePenLine,
   FileText,
   GitCompareArrows,
@@ -17,7 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ApiError, approvalsApi, archivesApi, contractsApi, metaApi, performancesApi, reviewsApi, signsApi } from '@/api';
-import type { FileRef, TimelineNode, UserRef } from '@/api/types';
+import type { ContractVersion, FileRef, TimelineNode, UserRef, WorkflowMatchResult } from '@/api/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import { PageBody, PageHeader, KeyValue } from '@/components/layout/Page';
@@ -59,6 +60,28 @@ const TIMELINE_ICON: Record<TimelineNode['status'], typeof CheckCircle2> = {
   EXCEPTION: Ban,
 };
 
+function WorkflowMatchPanel({ loading, error, match }: { loading: boolean; error: unknown; match?: WorkflowMatchResult }) {
+  if (loading) return <p className="text-sm text-ink-secondary" role="status">正在校验流程配置…</p>;
+  if (error) return <p className="text-sm text-danger" role="alert">流程匹配校验失败：{error instanceof Error ? error.message : '未知错误'}</p>;
+  if (!match) return null;
+  return (
+    <div className={cn('rounded-control border px-3 py-2 text-sm', match.allowed ? 'border-success bg-success-bg text-success' : 'border-danger bg-danger-bg text-danger')} role="status">
+      {match.allowed ? (
+        <p>流程唯一匹配：<span className="font-medium">{match.matched[0].name}</span>（{match.matched[0].code} v{match.matched[0].version}）</p>
+      ) : (
+        <>
+          <p className="font-medium">{match.message}</p>
+          {match.matched.length > 0 ? (
+            <ul className="mt-1 list-disc pl-5 text-xs">
+              {match.matched.map((item) => <li key={item.id}>{item.name}（{item.code} v{item.version}）{item.conditions.length ? ` · ${item.conditions.join('；')}` : ''}</li>)}
+            </ul>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ContractDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
@@ -70,6 +93,7 @@ export function ContractDetailPage() {
   const [pending, setPending] = useState('');
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewerIds, setReviewerIds] = useState<string[]>(['u-lin']);
+  const [approvalOpen, setApprovalOpen] = useState(false);
   const [signOpen, setSignOpen] = useState(false);
   const [handlerId, setHandlerId] = useState('u-he');
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -78,6 +102,8 @@ export function ContractDetailPage() {
   const [confirm, setConfirm] = useState<{ kind: ActionId; title: string; description: string; reasonRequired: boolean; confirmLabel: string } | null>(null);
   const [showDeleted, setShowDeleted] = useState(false);
   const [comment, setComment] = useState('');
+  const [commentScope, setCommentScope] = useState<'INTERNAL' | 'EXTERNAL'>('INTERNAL');
+  const [versionView, setVersionView] = useState<ContractVersion | null>(null);
 
   const contractQuery = useQuery({ queryKey: qk.contract(id), queryFn: () => contractsApi.detail(id), enabled: Boolean(id) });
   const typesQuery = useQuery({ queryKey: ['meta', 'performance-types'], queryFn: () => metaApi.performanceTypes(), staleTime: 60000 });
@@ -85,7 +111,13 @@ export function ContractDetailPage() {
   const contract = contractQuery.data;
 
   const versionsQuery = useQuery({ queryKey: qk.contractVersions(id), queryFn: () => contractsApi.versions(id), enabled: activeTab === 'versions' || activeTab === 'review' || activeTab === 'approval' });
-  const commentsQuery = useQuery({ queryKey: ['contract', id, 'comments'], queryFn: () => contractsApi.comments(id), enabled: activeTab === 'comments' });
+  const commentsQuery = useQuery({
+    queryKey: ['contract', id, 'comments', commentScope],
+    queryFn: () => contractsApi.comments(id, commentScope),
+    enabled: activeTab === 'comments',
+  });
+  const reviewMatchQuery = useQuery({ queryKey: ['contract', id, 'workflow-match', 'REVIEW'], queryFn: () => contractsApi.workflowMatch(id, 'REVIEW'), enabled: reviewOpen, retry: false });
+  const approvalMatchQuery = useQuery({ queryKey: ['contract', id, 'workflow-match', 'APPROVAL'], queryFn: () => contractsApi.workflowMatch(id, 'APPROVAL'), enabled: approvalOpen, retry: false });
   const reviewsQuery = useQuery({ queryKey: ['contract', id, 'reviews'], queryFn: () => reviewsApi.rounds(id), enabled: activeTab === 'review' });
   const approvalsQuery = useQuery({ queryKey: ['contract', id, 'approvals'], queryFn: () => approvalsApi.list(id), enabled: activeTab === 'approval' });
   const signsQuery = useQuery({ queryKey: ['contract', id, 'signs'], queryFn: () => signsApi.list(id), enabled: activeTab === 'sign' });
@@ -152,9 +184,30 @@ export function ContractDetailPage() {
       toastError('请至少选择一位评审人');
       return;
     }
-    await run('review', () => reviewsApi.start(contract.id, reviewerIds), '评审已发起');
-    setReviewOpen(false);
-    navigate(`/contracts/${contract.id}/review`);
+    if (reviewMatchQuery.data && !reviewMatchQuery.data.allowed) {
+      toastError(reviewMatchQuery.data.message ?? '流程匹配失败，无法发起评审');
+      return;
+    }
+    try {
+      await reviewsApi.start(contract.id, reviewerIds);
+      await refreshAll();
+      setReviewOpen(false);
+      success('评审已发起');
+      navigate(`/contracts/${contract.id}/review`);
+    } catch (cause) {
+      toastError(cause instanceof Error ? cause.message : '操作失败');
+    }
+  };
+
+  const startApproval = async () => {
+    if (!contract) return;
+    if (approvalMatchQuery.data && !approvalMatchQuery.data.allowed) {
+      toastError(approvalMatchQuery.data.message ?? '流程匹配失败，无法发起审批');
+      return;
+    }
+    await run('approval', () => approvalsApi.start(contract.id), contract.status === 'DRAFT' ? '已按配置直接发起审批' : '审批已发起');
+    setApprovalOpen(false);
+    navigate(`/contracts/${contract.id}/approval`);
   };
 
   const startSign = async () => {
@@ -212,10 +265,10 @@ export function ContractDetailPage() {
 
   const addComment = async () => {
     if (!contract || !comment.trim()) return;
-    await contractsApi.addComment(contract.id, comment.trim());
+    await contractsApi.addComment(contract.id, comment.trim(), commentScope);
     setComment('');
     await commentsQuery.refetch();
-    success('留言已发送');
+    success(commentScope === 'EXTERNAL' ? '外部留言已发送' : '内部留言已发送');
   };
 
   if (contractQuery.isLoading) return <><PageHeader title="合同详情" /><DetailSkeleton /></>;
@@ -228,13 +281,17 @@ export function ContractDetailPage() {
   if (!contract) return null;
 
   const editable = contract.status === 'DRAFT' && contract.createdBy.id === me?.userId;
+  const approvalState = action('startApproval');
+  const showApprovalEntry = approvalState.visible && (approvalState.enabled || approvalState.reasonCode === 'CONDITION');
+  const isReeditDraft = contract.status === 'DRAFT' && contract.currentVersionNo > 1;
+  const approvalEntryLabel = isReeditDraft ? '重新发起审批' : contract.status === 'DRAFT' ? '按配置直接审批' : '发起审批';
   const ratio = contract.plans.reduce((sum, plan) => sum.plus(new Decimal(plan.ratio || 0)), new Decimal(0));
 
   const actionButtons = (
     <>
       {show('editDraft') ? <Link to={`/contracts/${contract.id}/draft`}><Button variant="secondary" icon={<FilePenLine className="h-4 w-4" aria-hidden="true" />} disabled={!action('editDraft').enabled} disabledReason={action('editDraft').reason}>编辑草稿</Button></Link> : null}
       {show('startReview') ? <Button onClick={() => setReviewOpen(true)} disabled={!action('startReview').enabled} disabledReason={action('startReview').reason} icon={<Send className="h-4 w-4" aria-hidden="true" />}>发起评审</Button> : null}
-      {show('startApproval') ? <Button onClick={() => { void run('approval', () => approvalsApi.start(contract.id), '审批已发起'); }} loading={pending === 'approval'} disabled={!action('startApproval').enabled} disabledReason={action('startApproval').reason} icon={<Send className="h-4 w-4" aria-hidden="true" />}>发起审批</Button> : null}
+      {showApprovalEntry ? <Button onClick={() => setApprovalOpen(true)} loading={pending === 'approval'} disabled={!approvalState.enabled} disabledReason={approvalState.reason} icon={<Send className="h-4 w-4" aria-hidden="true" />}>{approvalEntryLabel}</Button> : null}
       {action('createReedit').visible && contract.reapprovalRequired ? <Button onClick={() => setConfirm({ kind: 'createReedit', title: '创建重提版本', description: '将生成 vN+1 草稿版本，原版本保持只读。是否继续？', reasonRequired: false, confirmLabel: '创建重提版本' })} disabled={!action('createReedit').enabled} disabledReason={action('createReedit').reason} icon={<History className="h-4 w-4" aria-hidden="true" />}>创建重提版本</Button> : null}
       {show('startSign') ? <Button onClick={() => setSignOpen(true)} disabled={!action('startSign').enabled} disabledReason={action('startSign').reason} icon={<PenLine className="h-4 w-4" aria-hidden="true" />}>发起线下签署</Button> : null}
       {show('reissueSign') ? <Button onClick={() => setSignOpen(true)} disabled={!action('reissueSign').enabled} disabledReason={action('reissueSign').reason} icon={<PenLine className="h-4 w-4" aria-hidden="true" />}>重新发起签署</Button> : null}
@@ -275,6 +332,13 @@ export function ContractDetailPage() {
       />
       <PageBody>
         {contract.deleted ? <div className="rounded-control border border-danger bg-danger-bg px-3 py-2 text-sm text-danger">该合同已软删除，仅审计可见。</div> : null}
+        {contract.reapprovalRequired ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-control border border-warning bg-warning-bg px-3 py-2 text-sm text-warning" role="status">
+            <History className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1">审批被拒绝或撤回：旧版本只读，必须先创建 vN+1 重提版本，才能重新发起审批。</span>
+            <Button size="sm" onClick={() => setConfirm({ kind: 'createReedit', title: '创建重提版本', description: '将生成 vN+1 草稿版本，原版本保持只读。是否继续？', reasonRequired: false, confirmLabel: '创建重提版本' })} disabled={!action('createReedit').enabled} disabledReason={action('createReedit').reason}>创建重提版本</Button>
+          </div>
+        ) : null}
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">
           <KeyValue label="合同金额">¥{formatMoney(contract.amount)}</KeyValue>
           <KeyValue label="组织">{contract.orgName}</KeyValue>
@@ -466,13 +530,18 @@ export function ContractDetailPage() {
 
             {activeTab === 'comments' ? (
               <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="留言可见范围">
+                  <Button size="sm" variant={commentScope === 'INTERNAL' ? 'primary' : 'secondary'} aria-pressed={commentScope === 'INTERNAL'} onClick={() => setCommentScope('INTERNAL')}>内部留言</Button>
+                  <Button size="sm" variant={commentScope === 'EXTERNAL' ? 'primary' : 'secondary'} aria-pressed={commentScope === 'EXTERNAL'} onClick={() => setCommentScope('EXTERNAL')}>外部留言</Button>
+                  <span className="text-xs text-ink-secondary">{commentScope === 'INTERNAL' ? '仅内部可见' : '外部评审来源，单独隔离展示'}</span>
+                </div>
                 <form onSubmit={(event) => { event.preventDefault(); void addComment(); }} className="space-y-2">
-                  <Textarea label="发表内部留言" value={comment} onChange={(event) => setComment(event.target.value)} maxLength={1000} placeholder="输入留言内容，外部评审留言会单独标注来源" />
+                  <Textarea label={commentScope === 'INTERNAL' ? '发表内部留言' : '发表外部留言'} value={comment} onChange={(event) => setComment(event.target.value)} maxLength={1000} placeholder={commentScope === 'INTERNAL' ? '输入内部留言，外部视图不会加载内部留言' : '输入对外可见的留言'} />
                   <div className="flex justify-end"><Button type="submit" disabled={!comment.trim()} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />}>发送留言</Button></div>
                 </form>
-                <AsyncBoundary loading={commentsQuery.isLoading} error={commentsQuery.error} onRetry={() => { void commentsQuery.refetch(); }} empty={(commentsQuery.data?.length ?? 0) === 0} emptyState={<EmptyState title="暂无留言" description="内部评审与外部评审留言会展示在这里，外部来源单独标注。" />} skeleton={<TableSkeleton rows={3} columns={2} />}>
+                <AsyncBoundary loading={commentsQuery.isLoading} error={commentsQuery.error} onRetry={() => { void commentsQuery.refetch(); }} empty={(commentsQuery.data?.length ?? 0) === 0} emptyState={<EmptyState title={commentScope === 'INTERNAL' ? '暂无内部留言' : '暂无外部留言'} description="内部与外部留言按可见范围隔离展示。" />} skeleton={<TableSkeleton rows={3} columns={2} />}>
                   <ul className="space-y-3">
-                    {(commentsQuery.data ?? []).map((item) => (
+                    {(commentsQuery.data ?? []).filter((item) => item.scope === commentScope).map((item) => (
                       <li key={item.id} className={cn('rounded-control border px-3 py-2', item.scope === 'EXTERNAL' ? 'border-warning bg-warning-bg' : 'border-line')}>
                         <p className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
                           <span className="font-medium text-ink">{item.user.name}</span>
@@ -490,9 +559,9 @@ export function ContractDetailPage() {
             {activeTab === 'versions' ? (
               <AsyncBoundary loading={versionsQuery.isLoading} error={versionsQuery.error} onRetry={() => { void versionsQuery.refetch(); }} empty={(versionsQuery.data?.length ?? 0) === 0} skeleton={<TableSkeleton rows={3} columns={5} />}>
                 <div className="table-wrap">
-                  <table className="table-base min-w-[640px]">
+                  <table className="table-base min-w-[760px]">
                     <caption>合同历史版本</caption>
-                    <thead><tr><th scope="col">版本</th><th scope="col">来源</th><th scope="col">状态</th><th scope="col">创建人</th><th scope="col">创建时间</th></tr></thead>
+                    <thead><tr><th scope="col">版本</th><th scope="col">来源</th><th scope="col">状态</th><th scope="col">创建人</th><th scope="col">创建时间</th><th scope="col" className="text-right">操作</th></tr></thead>
                     <tbody>
                       {(versionsQuery.data ?? []).map((version) => (
                         <tr key={version.id}>
@@ -501,20 +570,29 @@ export function ContractDetailPage() {
                           <td><Badge tone={version.status === 'DRAFT' ? 'warning' : 'neutral'}>{version.status === 'DRAFT' ? '草稿' : version.status === 'SUBMITTED' ? '已提交' : '只读'}</Badge></td>
                           <td>{version.createdBy.name}</td>
                           <td className="text-xs text-ink-secondary">{formatDateTime(version.createdAt)}</td>
+                          <td className="text-right">
+                            <div className="flex justify-end gap-1">
+                              <Button size="sm" variant="ghost" onClick={() => setVersionView(version)} icon={<Eye className="h-4 w-4" aria-hidden="true" />}>查看</Button>
+                              <Button size="sm" variant="ghost" onClick={() => success('演示环境不提供真实文件下载；历史版本仅展示只读元数据')} icon={<Download className="h-4 w-4" aria-hidden="true" />}>下载</Button>
+                              <Button size="sm" variant="ghost" onClick={() => navigate(`/contracts/${contract.id}/compare?targetVersionNo=${version.versionNo}`)} icon={<GitCompareArrows className="h-4 w-4" aria-hidden="true" />}>比对</Button>
+                            </div>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-                <p className="mt-2 text-xs text-ink-secondary">历史版本只读；当前查看入口为 mock 数据，不提供旧版本编辑。</p>
+                <p className="mt-2 text-xs text-ink-secondary">历史版本只读：可查看、下载（演示降级）与带版本参数的比对，不提供旧版本编辑入口。</p>
               </AsyncBoundary>
             ) : null}
           </div>
         </Card>
       </PageBody>
 
-      <Modal open={reviewOpen} onClose={() => setReviewOpen(false)} title="发起评审" footer={<><Button variant="secondary" onClick={() => setReviewOpen(false)}>取消</Button><Button onClick={() => { void startReview(); }} loading={pending === 'review'}>确认发起</Button></>}>
-        <fieldset>
+      <Modal open={reviewOpen} onClose={() => setReviewOpen(false)} title="发起评审" description="提交前校验流程唯一匹配；无匹配或多匹配会阻断并列出候选。" footer={<><Button variant="secondary" onClick={() => setReviewOpen(false)}>取消</Button><Button onClick={() => { void startReview(); }} loading={pending === 'review'} disabled={reviewMatchQuery.data ? !reviewMatchQuery.data.allowed : false}>确认发起</Button></>}>
+        <div className="space-y-3">
+          <WorkflowMatchPanel loading={reviewMatchQuery.isLoading} error={reviewMatchQuery.error} match={reviewMatchQuery.data} />
+          <fieldset>
           <legend className="field-label">评审人</legend>
           <div className="space-y-2">
             {(usersQuery.data ?? []).filter((user: UserRef) => user.id !== me?.userId).map((user) => (
@@ -524,7 +602,19 @@ export function ContractDetailPage() {
               </label>
             ))}
           </div>
-        </fieldset>
+          </fieldset>
+        </div>
+      </Modal>
+
+      <Modal open={approvalOpen} onClose={() => setApprovalOpen(false)} title={approvalEntryLabel} description="审批节点与处理人来自唯一匹配的已发布流程，不使用默认值。" footer={<><Button variant="secondary" onClick={() => setApprovalOpen(false)}>取消</Button><Button onClick={() => { void startApproval(); }} loading={pending === 'approval'} disabled={approvalMatchQuery.data ? !approvalMatchQuery.data.allowed : false}>确认发起</Button></>}>
+        <div className="space-y-3">
+          <WorkflowMatchPanel loading={approvalMatchQuery.isLoading} error={approvalMatchQuery.error} match={approvalMatchQuery.data} />
+          {approvalMatchQuery.data?.allowed ? (
+            <p className="rounded-control border border-line bg-subtle px-3 py-2 text-xs text-ink-secondary">
+              审批完成后合同进入“审批通过”；本操作不会增加合同版本号。{contract.reapprovalRequired ? '当前为待重提状态，请先创建重提版本。' : ''}
+            </p>
+          ) : null}
+        </div>
       </Modal>
 
       <Modal open={signOpen} onClose={() => setSignOpen(false)} title="发起线下签署" description="一期仅支持线下签署；电子签为二期能力，不提供入口。" footer={<><Button variant="secondary" onClick={() => setSignOpen(false)}>取消</Button><Button onClick={() => { void startSign(); }} loading={pending === 'sign'}>确认发起</Button></>}>
@@ -554,6 +644,25 @@ export function ContractDetailPage() {
         reasonLabel={confirm?.kind === 'cancelContract' ? '作废原因' : '删除原因'}
         onConfirm={(reason) => { void doConfirm(reason); }}
       />
+
+      <Modal open={Boolean(versionView)} onClose={() => setVersionView(null)} title={versionView ? `历史版本 v${versionView.versionNo}` : '历史版本'} description="历史版本只读，不提供编辑入口；演示环境不解析真实正文。" footer={<Button variant="secondary" onClick={() => setVersionView(null)}>关闭</Button>}>
+        {versionView ? (
+          <div className="space-y-3 text-sm">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <KeyValue label="版本">v{versionView.versionNo}</KeyValue>
+              <KeyValue label="来源">{versionView.origin === 'DRAFT' ? '起草' : versionView.origin === 'REVIEW' ? '评审' : versionView.origin === 'REEDIT' ? '审批重提' : '变更'}</KeyValue>
+              <KeyValue label="状态">{versionView.status === 'DRAFT' ? '草稿' : versionView.status === 'SUBMITTED' ? '已提交' : '只读'}</KeyValue>
+              <KeyValue label="创建人">{versionView.createdBy.name}</KeyValue>
+              <KeyValue label="创建时间">{formatDateTime(versionView.createdAt)}</KeyValue>
+              <KeyValue label="说明">{versionView.note ?? '—'}</KeyValue>
+            </div>
+            <div className="rounded-control border border-dashed border-line-strong bg-subtle p-4 text-sm text-ink-secondary">
+              只读快照：{contract.contractNo} · {contract.name} · 版本 v{versionView.versionNo}。演示环境不展示旧版本正文内容，避免将 mock 数据误认为真实文件。
+            </div>
+            <p className="text-xs text-ink-secondary">下载与比对分别走演示降级提示和带版本参数的合同比对页。</p>
+          </div>
+        ) : null}
+      </Modal>
     </>
   );
 }

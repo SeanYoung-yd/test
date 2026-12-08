@@ -126,6 +126,7 @@ const RESOURCE_CONFIG: Record<AdminResource, { title: string; description: strin
       { key: 'email', label: '邮箱', type: 'text' },
       { key: 'phone', label: '手机号', type: 'text' },
       { key: 'orgIds', label: '组织归属', type: 'multiselect' },
+      { key: 'primaryOrgId', label: '主组织', type: 'select', hint: '必须从组织归属中选择一项' },
       { key: 'roleNames', label: '角色', type: 'multiselect' },
       { key: 'status', label: '状态', type: 'select', options: [{ value: 'ACTIVE', label: '启用' }, { value: 'DISABLED', label: '停用' }] },
     ],
@@ -247,10 +248,19 @@ export function AdminCrudPage({ resource }: { resource: AdminResource }) {
   const [editing, setEditing] = useState<Row | null>(null);
   const [pending, setPending] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Row | null>(null);
+  const [handoverTarget, setHandoverTarget] = useState<Row | null>(null);
+  const [transferToId, setTransferToId] = useState('');
+  const [markPending, setMarkPending] = useState(false);
+  const [handoverError, setHandoverError] = useState('');
 
   const orgsQuery = useQuery({ queryKey: ['admin', 'orgs', 'all'], queryFn: () => adminApi.orgs() });
   const rolesQuery = useQuery({ queryKey: ['admin', 'roles', 'all'], queryFn: () => adminApi.roles({ size: 100 }) });
   const typesQuery = useQuery({ queryKey: ['admin', 'contract-types', 'all'], queryFn: () => adminApi.contractTypes() });
+  const transferOptionsQuery = useQuery({
+    queryKey: ['admin', 'members', 'transfer-options'],
+    queryFn: () => adminApi.members({ status: 'ACTIVE', size: 100 }),
+    enabled: Boolean(handoverTarget),
+  });
 
   const filters = { keyword: keyword || undefined, page, size };
   const listQuery = useQuery({
@@ -268,6 +278,7 @@ export function AdminCrudPage({ resource }: { resource: AdminResource }) {
 
   const dynamicFields: AdminFieldConfig[] = config.fields.map((field) => {
     if (field.key === 'orgIds') return { ...field, options: (orgsQuery.data ?? []).map((org) => ({ value: org.id, label: org.name })) };
+    if (field.key === 'primaryOrgId') return { ...field, options: (orgsQuery.data ?? []).map((org) => ({ value: org.id, label: org.name })) };
     if (field.key === 'roleNames') return { ...field, options: (rolesQuery.data?.items ?? []).map((role: AdminRole) => ({ value: role.name, label: role.name })) };
     if (field.key === 'parentId') return { ...field, options: resource === 'orgs' ? (orgsQuery.data ?? []).map((org) => ({ value: org.id, label: org.name })) : (typesQuery.data ?? []).map((type) => ({ value: type.id, label: type.name })) };
     if (field.key === 'allowedContractTypeIds') return { ...field, options: (typesQuery.data ?? []).map((type) => ({ value: type.id, label: type.name })) };
@@ -277,7 +288,7 @@ export function AdminCrudPage({ resource }: { resource: AdminResource }) {
   const initial = useMemo((): Record<string, string | boolean | string[]> => {
     if (!editing) {
       return {
-        name: '', username: '', email: '', phone: '', orgIds: [], roleNames: [], status: 'ACTIVE',
+        name: '', username: '', email: '', phone: '', orgIds: [], primaryOrgId: '', roleNames: [], status: 'ACTIVE',
         code: '', parentId: '', type: 'EXTERNAL', creditCode: '', contact: '', riskLevel: 'LOW', riskNote: '',
         reviewChecklist: '', enabled: true, allowPartial: true, reminderIntervalDays: '3', allowedContractTypeIds: [], paymentApprovalEnabled: false,
         required: false,
@@ -307,18 +318,45 @@ export function AdminCrudPage({ resource }: { resource: AdminResource }) {
     setPending(true);
     try {
       if (resource === 'members') {
+        const orgIds = Array.isArray(values.orgIds) ? values.orgIds.map(String) : [];
+        const requestedPrimary = values.primaryOrgId ? String(values.primaryOrgId) : (orgIds[0] ?? null);
+        if (requestedPrimary && !orgIds.includes(requestedPrimary)) {
+          error('主组织必须属于组织归属中的一项');
+          return;
+        }
         const payload = {
           name: String(values.name ?? ''),
           username: String(values.username ?? ''),
           email: String(values.email ?? ''),
           phone: String(values.phone ?? ''),
-          orgIds: Array.isArray(values.orgIds) ? values.orgIds : [],
-          primaryOrgId: Array.isArray(values.orgIds) && values.orgIds.length > 0 ? String(values.orgIds[0]) : null,
+          orgIds,
+          primaryOrgId: requestedPrimary,
           roleNames: Array.isArray(values.roleNames) ? values.roleNames : [],
-          status: values.status === 'DISABLED' ? 'DISABLED' : 'ACTIVE',
         };
-        if (editing) await adminApi.updateMember(String(editing.id), payload as Partial<AdminMember>);
-        else await adminApi.createMember(payload as Partial<AdminMember>);
+        if (!editing) {
+          await adminApi.createMember(payload as Partial<AdminMember>);
+        } else {
+          const wantsDisable = values.status !== 'ACTIVE';
+          const saveStatus = values.status === 'ACTIVE' || editing.status === 'ACTIVE' ? 'ACTIVE' : 'DISABLED';
+          await adminApi.updateMember(String(editing.id), {
+            ...payload,
+            status: saveStatus,
+          } as Partial<AdminMember>);
+          if (wantsDisable && editing.status === 'ACTIVE') {
+            const pending = Number(editing.pendingTodoCount ?? 0);
+            if (pending > 0) {
+              setModalOpen(false);
+              setHandoverTarget(editing);
+              setTransferToId('');
+              setMarkPending(false);
+              setHandoverError('');
+              success('成员资料已保存；该成员存在未完成待办，请先完成转交');
+              await refresh();
+              return;
+            }
+            await adminApi.disableMember(String(editing.id), { markPending: false });
+          }
+        }
       } else if (resource === 'orgs') {
         const payload = { name: String(values.name ?? ''), code: String(values.code ?? ''), parentId: values.parentId ? String(values.parentId) : null, status: values.status === 'DISABLED' ? 'DISABLED' : 'ACTIVE' };
         if (editing) await adminApi.updateOrg(String(editing.id), payload as Partial<AdminOrg>);
@@ -376,14 +414,52 @@ export function AdminCrudPage({ resource }: { resource: AdminResource }) {
     }
   };
 
+  const openHandover = (row: Row) => {
+    setHandoverTarget(row);
+    setTransferToId('');
+    setMarkPending(false);
+    setHandoverError('');
+  };
+
+  const confirmHandover = async () => {
+    if (!handoverTarget) return;
+    if (!markPending && !transferToId) {
+      setHandoverError('请选择转交人，或勾选“标记待转交”');
+      return;
+    }
+    setPending(true);
+    try {
+      const updated = await adminApi.disableMember(String(handoverTarget.id), {
+        transferToUserId: markPending ? undefined : transferToId,
+        markPending,
+      });
+      await refresh();
+      success(markPending ? `成员已停用，${updated.pendingTodoCount} 条待办已标记待转交` : '成员已停用，未完成待办已转交');
+      setHandoverTarget(null);
+    } catch (cause) {
+      setHandoverError(cause instanceof Error ? cause.message : '停用失败');
+    } finally {
+      setPending(false);
+    }
+  };
+
   const toggle = async (row: Row) => {
     try {
       if (resource === 'contract-types') {
         await adminApi.setContractTypeEnabled(String(row.id), !row.enabled);
         success('合同类型状态已更新');
       } else if (resource === 'members') {
-        await adminApi.updateMember(String(row.id), { status: row.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE' });
-        success('成员状态已更新');
+        if (row.status === 'ACTIVE') {
+          if (Number(row.pendingTodoCount ?? 0) > 0) {
+            openHandover(row);
+            return;
+          }
+          await adminApi.disableMember(String(row.id), { markPending: false });
+          success('成员已停用');
+        } else {
+          await adminApi.updateMember(String(row.id), { status: 'ACTIVE' });
+          success('成员已启用');
+        }
       }
       await refresh();
     } catch (cause) {
@@ -436,6 +512,35 @@ export function AdminCrudPage({ resource }: { resource: AdminResource }) {
       <AdminFieldModal open={modalOpen} title={editing ? `编辑${config.title}` : `新建${config.title}`} fields={dynamicFields} initial={initial} pending={pending} onClose={() => setModalOpen(false)} onSubmit={(values) => { void save(values); }} />
 
       <ConfirmDialog open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title={`删除${config.title}`} description={resource === 'orgs' ? '有子组织或成员的组织不可删除，请改为停用。' : '字段被表单引用时不可删除。'} confirmLabel="删除" onConfirm={() => { void remove(); }} />
+
+      <Modal
+        open={Boolean(handoverTarget)}
+        onClose={() => setHandoverTarget(null)}
+        title="停用成员前处理未完成待办"
+        description="停用/离职不能静默留下无人处理的评审、审批、签署、归档或履约任务。"
+        footer={<><Button variant="secondary" onClick={() => setHandoverTarget(null)} disabled={pending}>取消</Button><Button onClick={() => { void confirmHandover(); }} loading={pending}>确认停用</Button></>}
+      >
+        <div className="space-y-3 text-sm">
+          <div className="rounded-control border border-warning bg-warning-bg px-3 py-2 text-warning">
+            成员「{String(handoverTarget?.name ?? '')}」有 {String(handoverTarget?.pendingTodoCount ?? 0)} 条未完成待办。
+          </div>
+          <Select
+            label="转交人"
+            value={transferToId}
+            onChange={(event) => { setTransferToId(event.target.value); setMarkPending(false); setHandoverError(''); }}
+            options={(transferOptionsQuery.data?.items ?? []).filter((member) => member.id !== handoverTarget?.id).map((member) => ({ value: member.id, label: `${member.name}${member.primaryOrgId ? ` · ${member.primaryOrgId}` : ''}` }))}
+            placeholder="请选择转交人"
+            disabled={markPending}
+          />
+          <Checkbox
+            label="标记待转交（暂时不指定转交人，待管理员后续处理）"
+            checked={markPending}
+            onChange={(event) => { setMarkPending(event.target.checked); setTransferToId(''); setHandoverError(''); }}
+          />
+          {handoverError ? <p className="field-error" role="alert">{handoverError}</p> : null}
+          <p className="text-xs text-ink-secondary">转交后原成员待办清零，接收入收到待办消息；选择“标记待转交”时保留待办数量并记录状态，不会静默推进流程节点。</p>
+        </div>
+      </Modal>
     </>
   );
 }

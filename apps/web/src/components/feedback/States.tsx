@@ -106,7 +106,7 @@ export function ForbiddenState({ onBack }: { onBack?: () => void }) {
       <p className="max-w-md text-sm text-ink-secondary">当前演示角色没有访问该页面或合同的权限。此处的隐藏与拦截仅用于前端演示，真实系统须由服务端校验。</p>
       <div className="mt-3 flex gap-2">
         <Button variant="secondary" onClick={onBack} icon={<ArrowLeft className="h-4 w-4" aria-hidden="true" />}>返回上一页</Button>
-        <Button onClick={() => { window.location.href = '/workbench'; }}>返回工作台</Button>
+        <Button allowOffline onClick={() => { window.location.href = '/workbench'; }}>返回工作台</Button>
       </div>
     </div>
   );
@@ -120,7 +120,7 @@ export function NotFoundState({ onBack }: { onBack?: () => void }) {
       <p className="max-w-md text-sm text-ink-secondary">请检查链接是否正确，或返回合同列表继续操作。</p>
       <div className="mt-3 flex gap-2">
         <Button variant="secondary" onClick={onBack} icon={<ArrowLeft className="h-4 w-4" aria-hidden="true" />}>返回上一页</Button>
-        <Button onClick={() => { window.location.href = '/workbench'; }}>返回工作台</Button>
+        <Button allowOffline onClick={() => { window.location.href = '/workbench'; }}>返回工作台</Button>
       </div>
     </div>
   );

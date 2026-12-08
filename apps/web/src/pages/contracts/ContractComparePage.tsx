@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, GitCompareArrows, Plus, Minus, Pencil } from 'lucide-react';
 import { compareApi, contractsApi } from '@/api';
@@ -19,8 +19,10 @@ const BLOCK_META: Record<CompareBlock['type'], { label: string; tone: 'neutral' 
 
 export function ContractComparePage() {
   const { id = '' } = useParams();
+  const [searchParams] = useSearchParams();
+  const requestedTarget = Number(searchParams.get('targetVersionNo') ?? '') || undefined;
   const contractQuery = useQuery({ queryKey: qk.contract(id), queryFn: () => contractsApi.detail(id), enabled: Boolean(id) });
-  const compareQuery = useQuery({ queryKey: qk.compare(id), queryFn: () => compareApi.get(id), enabled: Boolean(id) });
+  const compareQuery = useQuery({ queryKey: [...qk.compare(id), requestedTarget ?? 'auto'], queryFn: () => compareApi.get(id, requestedTarget), enabled: Boolean(id) });
 
   if (compareQuery.isLoading) return <><PageHeader title="合同比对" /><TableSkeleton rows={4} columns={2} /></>;
   if (compareQuery.error) return <><PageHeader title="合同比对" /><ErrorState error={compareQuery.error} onRetry={() => { void compareQuery.refetch(); }} /></>;
@@ -32,7 +34,7 @@ export function ContractComparePage() {
       <PageHeader
         title="合同比对"
         breadcrumb={[{ label: '工作台', to: '/workbench' }, { label: '我的合同', to: '/contracts' }, { label: contractQuery.data?.contractNo ?? '合同', to: `/contracts/${id}` }, { label: '比对' }]}
-        description={result.available ? `历史版本 v${result.targetVersionNo} → 当前版本 v${result.baseVersionNo} 的静态差异样例` : '暂无可比对的历史版本'}
+        description={result.available ? (requestedTarget ? `指定历史版本 v${result.targetVersionNo} 与当前版本 v${result.baseVersionNo} 的静态差异样例` : `历史版本 v${result.targetVersionNo} → 当前版本 v${result.baseVersionNo} 的静态差异样例`) : '暂无可比对的历史版本'}
         actions={<Link to={`/contracts/${id}`}><Button variant="secondary" icon={<ArrowLeft className="h-4 w-4" aria-hidden="true" />}>返回合同详情</Button></Link>}
       />
       <PageBody>

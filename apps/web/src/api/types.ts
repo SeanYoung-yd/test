@@ -178,6 +178,8 @@ export interface ContractDetail extends ContractSummary {
   permissions: string[];
   timeline: TimelineNode[];
   lockVersion: number;
+  /** 配置允许从 DRAFT 直接发起审批（评审阶段未启用或评审免审）。 */
+  directApprovalAllowed?: boolean;
 }
 
 export interface PerformancePlanDraft {
@@ -284,6 +286,8 @@ export interface ApprovalInstance {
   canWithdraw: boolean;
   withdrawReason?: string;
   rejectReason?: string;
+  workflowId?: Id;
+  workflowName?: string;
 }
 
 export type SignNodeStatus = 'WAITING' | 'ACTIVE' | 'COMPLETED' | 'RETURNED' | 'CANCELLED';
@@ -477,6 +481,8 @@ export interface AdminMember {
   roleNames: string[];
   status: 'ACTIVE' | 'DISABLED';
   pendingTodoCount: number;
+  pendingTransfer?: boolean;
+  transferToUserId?: Id | null;
 }
 
 export interface AdminOrg {
@@ -615,6 +621,22 @@ export interface CompareResult {
   blocks: CompareBlock[];
 }
 
+export interface WorkflowMatchCandidate {
+  id: Id;
+  name: string;
+  code: string;
+  version: number;
+  conditions: string[];
+}
+
+export interface WorkflowMatchResult {
+  stage: 'REVIEW' | 'APPROVAL';
+  matched: WorkflowMatchCandidate[];
+  allowed: boolean;
+  code?: 'ERR-4220' | 'ERR-4223';
+  message?: string;
+}
+
 export interface DashboardSummary {
   kpis: {
     pending: number;
@@ -661,6 +683,9 @@ export interface ContractFilters {
 export interface TaskFilters {
   type?: TaskType | 'ALL';
   status?: TaskStatus | 'ALL';
+  contract?: string;
+  arrivedFrom?: string;
+  arrivedTo?: string;
   keyword?: string;
   page?: number;
   size?: number;

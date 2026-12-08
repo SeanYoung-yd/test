@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ClipboardList, RefreshCw, Search } from 'lucide-react';
-import { tasksApi } from '@/api';
+import { contractsApi, tasksApi } from '@/api';
 import type { TaskFilters, TaskItem, TaskStatus, TaskType } from '@/api/types';
 import { PageBody, PageHeader } from '@/components/layout/Page';
 import { Card } from '@/components/ui/Card';
@@ -35,11 +35,24 @@ export function TaskCenterPage() {
   const [keyword, setKeyword] = useState(searchParams.get('keyword') ?? '');
   const type = (searchParams.get('type') as TaskType | 'ALL') || 'ALL';
   const status = (searchParams.get('status') as TaskStatus | 'ALL') || 'PENDING';
+  const contract = searchParams.get('contract') ?? '';
+  const arrivedFrom = searchParams.get('arrivedFrom') ?? '';
+  const arrivedTo = searchParams.get('arrivedTo') ?? '';
   const page = Number(searchParams.get('page') ?? '1');
   const size = Number(searchParams.get('size') ?? '10');
 
-  const filters: TaskFilters = useMemo(() => ({ type, status, page, size, keyword: searchParams.get('keyword') ?? undefined }), [type, status, page, size, searchParams]);
+  const filters: TaskFilters = useMemo(() => ({
+    type,
+    status,
+    contract: contract || undefined,
+    arrivedFrom: arrivedFrom || undefined,
+    arrivedTo: arrivedTo || undefined,
+    page,
+    size,
+    keyword: searchParams.get('keyword') ?? undefined,
+  }), [type, status, contract, arrivedFrom, arrivedTo, page, size, searchParams]);
   const listQuery = useQuery({ queryKey: qk.tasks(filters), queryFn: () => tasksApi.list(filters) });
+  const contractsQuery = useQuery({ queryKey: ['contracts', 'task-filter'], queryFn: () => contractsApi.list({ page: 1, size: 50 }), staleTime: 30000 });
 
   const update = (key: string, value: string) => {
     setSearchParams((prev) => {
@@ -75,8 +88,17 @@ export function TaskCenterPage() {
       <PageBody>
         <Card className="card-pad">
           <div className="flex flex-wrap items-end gap-3">
-            <Input label="关键词" value={keyword} onChange={(event) => setKeyword(event.target.value)} placeholder="合同编号 / 名称 / 节点" containerClassName="w-full sm:w-64" />
-            <Select label="状态" value={status} onChange={(event) => update('status', event.target.value)} options={STATUS_OPTIONS} containerClassName="w-full sm:w-40" />
+            <Input label="关键词" value={keyword} onChange={(event) => setKeyword(event.target.value)} placeholder="合同编号 / 名称 / 节点" containerClassName="w-full sm:w-56" />
+            <Select label="状态" value={status} onChange={(event) => update('status', event.target.value)} options={STATUS_OPTIONS} containerClassName="w-full sm:w-36" />
+            <Select
+              label="合同"
+              value={contract}
+              onChange={(event) => update('contract', event.target.value)}
+              options={[{ value: '', label: '全部合同' }, ...(contractsQuery.data?.items ?? []).map((item) => ({ value: item.id, label: `${item.contractNo} · ${item.name}` }))]}
+              containerClassName="w-full sm:w-64"
+            />
+            <Input label="到达时间（起）" type="date" value={arrivedFrom} onChange={(event) => update('arrivedFrom', event.target.value)} containerClassName="w-full sm:w-40" />
+            <Input label="到达时间（止）" type="date" value={arrivedTo} onChange={(event) => update('arrivedTo', event.target.value)} containerClassName="w-full sm:w-40" />
             <Button onClick={applyKeyword} icon={<Search className="h-4 w-4" aria-hidden="true" />}>查询</Button>
             <Button variant="secondary" onClick={() => { setKeyword(''); setSearchParams(new URLSearchParams({ status: 'PENDING', page: '1', size: String(size) })); }}>重置</Button>
           </div>

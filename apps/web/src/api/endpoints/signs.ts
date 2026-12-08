@@ -23,6 +23,9 @@ export const signsApi = {
   seal(id: string, payload: SealRegistration): Promise<SignInstance> {
     return request<SignInstance>('POST', `/signs/${id}/seal-registration`, { body: { ...payload, version: 1 } });
   },
+  confirm(id: string): Promise<SignInstance> {
+    return request<SignInstance>('POST', `/signs/${id}/confirm`, { body: { version: 1 } });
+  },
   reject(id: string, taskId: string, reason: string): Promise<SignInstance> {
     return request<SignInstance>('POST', `/signs/${id}/tasks/${taskId}/reject`, { body: { reason } });
   },

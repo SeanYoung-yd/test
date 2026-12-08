@@ -57,7 +57,7 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   editDraft: { label: '编辑草稿', permission: 'contract:update', statuses: ['DRAFT'], ownerOnly: true },
   saveDraft: { label: '保存草稿', permission: 'contract:update', statuses: ['DRAFT'], ownerOnly: true },
   startReview: { label: '发起评审', permission: 'review:start', statuses: ['DRAFT'], ownerOnly: true },
-  startApproval: { label: '发起审批', permission: 'approval:start', statuses: ['REVIEW_COMPLETED'], ownerOnly: true },
+  startApproval: { label: '发起审批', permission: 'approval:start', statuses: ['DRAFT', 'REVIEW_COMPLETED'], ownerOnly: true },
   createReedit: { label: '创建重提版本', permission: 'contract:update', statuses: ['REVIEW_COMPLETED'], ownerOnly: true, reason: '仅审批拒绝/撤回后的合同可创建重提版本' },
   startSign: { label: '发起线下签署', permission: 'sign:start', statuses: ['APPROVAL_COMPLETED'] },
   reissueSign: { label: '重新发起签署', permission: 'sign:start', statuses: ['PENDING_SIGN'] },
@@ -90,8 +90,8 @@ export const ACTION_DEFS: Record<ActionId, ActionDef> = {
   completePlan: { label: '单项完成', permission: 'performance:complete', statuses: ['PERFORMING'] },
   batchComplete: { label: '批量完成', permission: 'performance:complete', statuses: ['PERFORMING'] },
   finishPerformance: { label: '结束履约', permission: 'performance:finish', statuses: ['PERFORMING'], ownerOnly: true, reason: '仅起草人可结束履约' },
-  cancelContract: { label: '作废合同', permission: 'contract:cancel', statuses: ['DRAFT', 'REVIEW_COMPLETED', 'APPROVAL_COMPLETED'] },
-  deleteContract: { label: '删除合同', permission: 'contract:delete', statuses: ['DRAFT', 'REVIEW_COMPLETED'] },
+  cancelContract: { label: '作废合同', permission: 'contract:cancel', statuses: ['DRAFT'] },
+  deleteContract: { label: '删除合同', permission: 'contract:delete', statuses: ['DRAFT'] },
   compareContract: { label: '合同比对', permission: 'contract:compare' },
   esign: { label: '电子签', permission: 'sign:start', phase2: true },
   change: { label: '发起变更', permission: 'contract:update', phase2: true },
@@ -118,7 +118,10 @@ export const REASON_TEXT: Record<ActionReasonCode, string> = {
 
 export interface AccessContext {
   me: Me;
-  contract?: Pick<ContractDetail, 'status' | 'createdBy' | 'participants'> & { reapprovalRequired?: boolean };
+  contract?: Pick<ContractDetail, 'status' | 'createdBy' | 'participants'> & {
+    reapprovalRequired?: boolean;
+    directApprovalAllowed?: boolean;
+  };
 }
 
 function enabled(): ActionState {
@@ -139,6 +142,12 @@ export function evaluateAction(action: ActionId, ctx: AccessContext): ActionStat
   if (!hasPermission(ctx.me, def.permission)) return hidden('PERMISSION');
   if (!ctx.contract) return disabled('CONDITION');
   if (def.statuses && !def.statuses.includes(ctx.contract.status)) return disabled('STATUS');
+  if (action === 'startApproval' && ctx.contract.status === 'REVIEW_COMPLETED' && ctx.contract.reapprovalRequired) {
+    return disabled('CONDITION', '审批被拒绝或撤回后，须先创建 vN+1 重提版本，不能直接重提旧版本');
+  }
+  if (action === 'startApproval' && ctx.contract.status === 'DRAFT' && !ctx.contract.directApprovalAllowed) {
+    return disabled('CONDITION', '当前合同类型/组织未配置免评审直接审批流程，请先发起评审');
+  }
   if (action === 'createReedit' && !ctx.contract.reapprovalRequired) {
     return disabled('CONDITION', '仅审批拒绝或撤回后的合同可创建重提版本');
   }

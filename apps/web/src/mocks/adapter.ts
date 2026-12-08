@@ -11,6 +11,7 @@ import type {
   ContractDetail,
   ContractFilters,
   ContractSummary,
+  ContractVersion,
   DashboardSummary,
   DemoConfig,
   DemoRoleKey,
@@ -33,7 +34,10 @@ import type {
   TaskItem,
   TaskType,
   UserRef,
+  WorkflowCondition,
   WorkflowDefinition,
+  WorkflowMatchResult,
+  WorkflowNode,
 } from '@/api/types';
 import { ApiError, errorMessage } from '@/domain/apiError';
 import { calcAmounts } from '@/domain/money';
@@ -245,6 +249,157 @@ function sortContracts(items: ContractDetail[], sort: string | undefined): Contr
   });
 }
 
+// ---------- 流程匹配（D-005） ----------
+
+const ROLE_KEY_BY_ID: Record<string, string> = {
+  'role-1': 'drafter',
+  'role-2': 'reviewer',
+  'role-3': 'approver',
+  'role-4': 'signer',
+  'role-5': 'archivist',
+  'role-6': 'performer',
+};
+
+function conditionActual(contract: ContractDetail, field: string): string {
+  if (field === 'amount') return contract.amount;
+  if (field === 'typeId') return contract.typeId;
+  if (field === 'orgId') return contract.orgId;
+  if (field === 'category') return contract.category;
+  const value = contract.formData[field];
+  return value === null || value === undefined ? '' : String(value);
+}
+
+function conditionMatches(contract: ContractDetail, condition: WorkflowCondition): boolean {
+  const actual = conditionActual(contract, condition.field);
+  const expected = condition.value;
+  switch (condition.operator) {
+    case 'EQ':
+      return actual === expected;
+    case 'NE':
+      return actual !== expected;
+    case 'IN':
+      return expected.split(',').map((item) => item.trim()).includes(actual);
+    case 'GT':
+      try {
+        return new Decimal(actual || '0').gt(new Decimal(expected));
+      } catch {
+        return false;
+      }
+    case 'LT':
+      try {
+        return new Decimal(actual || '0').lt(new Decimal(expected));
+      } catch {
+        return false;
+      }
+    default:
+      return false;
+  }
+}
+
+function conditionText(condition: WorkflowCondition): string {
+  const fieldLabel: Record<string, string> = { amount: '合同金额', typeId: '合同类型', orgId: '组织', category: '合同分类' };
+  const operatorLabel: Record<WorkflowCondition['operator'], string> = { EQ: '等于', NE: '不等于', IN: '属于', GT: '大于', LT: '小于' };
+  const displayValue = (value: string): string => {
+    if (condition.field === 'typeId') {
+      return value.split(',').map((id) => getDb().contractTypes.find((type) => type.id === id.trim())?.name ?? id.trim()).join('、');
+    }
+    if (condition.field === 'orgId') {
+      return getDb().adminOrgs.find((org) => org.id === value)?.name ?? value;
+    }
+    return value;
+  };
+  return `${fieldLabel[condition.field] ?? condition.field} ${operatorLabel[condition.operator]} ${displayValue(condition.value)}`;
+}
+
+/**
+ * 仅匹配“合同主流程”（bizType=CONTRACT）中对应阶段已启用的已发布流程。
+ * 评审/审批等子流程（bizType=REVIEW/APPROVAL）由合同主流程编排，不单独参与合同发起匹配。
+ */
+function matchingWorkflows(contract: ContractDetail, stage: 'REVIEW' | 'APPROVAL'): WorkflowDefinition[] {
+  return getDb().workflows.filter((workflow) => (
+    workflow.status === 'PUBLISHED'
+    && workflow.bizType === 'CONTRACT'
+    && workflow.stages.some((item) => item.stageType === stage && item.enabled)
+    && workflow.conditions.every((condition) => conditionMatches(contract, condition))
+  ));
+}
+
+function workflowMatch(contract: ContractDetail, stage: 'REVIEW' | 'APPROVAL'): WorkflowMatchResult {
+  const matched = matchingWorkflows(contract, stage);
+  const candidates = matched.map((workflow) => ({
+    id: workflow.id,
+    name: workflow.name,
+    code: workflow.code,
+    version: workflow.version,
+    conditions: workflow.conditions.map(conditionText),
+  }));
+  if (matched.length === 1) return { stage, matched: candidates, allowed: true };
+  if (matched.length === 0) {
+    return {
+      stage,
+      matched: [],
+      allowed: false,
+      code: 'ERR-4220',
+      message: stage === 'REVIEW'
+        ? '未找到已发布且匹配当前合同类型/组织的评审流程，请联系管理员检查流程配置。'
+        : '未找到已发布且匹配当前合同类型/组织的审批流程，请联系管理员检查流程配置。',
+    };
+  }
+  return {
+    stage,
+    matched: candidates,
+    allowed: false,
+    code: 'ERR-4223',
+    message: `匹配到 ${matched.length} 条流程，无法确定唯一流程，请管理员收敛流程条件。`,
+  };
+}
+
+function matchFailureDetails(match: WorkflowMatchResult): Array<{ reason: string }> {
+  const details = match.matched.map((item) => ({ reason: `候选流程：${item.name}（${item.code} v${item.version}）${item.conditions.length ? ` · ${item.conditions.join('；')}` : ''}` }));
+  if (match.message) details.unshift({ reason: match.message });
+  return details;
+}
+
+function resolveWorkflowAssignees(node: WorkflowNode, contract: ContractDetail): UserRef[] {
+  const active = (user: DemoUser | undefined): user is DemoUser => Boolean(user && user.status === 'ACTIVE');
+  if (node.assigneeStrategy === 'CONTRACT_HANDLER') return [contract.handler];
+  if (node.assigneeStrategy === 'FIXED_USER') {
+    return node.assigneeIds.map((id) => userById(id)).filter(active).map((user) => ({ id: user.id, name: user.name, orgId: user.orgId, title: user.title }));
+  }
+  if (node.assigneeStrategy === 'ROLE') {
+    const roleKeys = node.assigneeIds.map((id) => ROLE_KEY_BY_ID[id]).filter((key): key is DemoUser['roleKeys'][number] => Boolean(key));
+    return getDb().users.filter((user) => user.status === 'ACTIVE' && user.roleKeys.some((key) => roleKeys.includes(key))).map((user) => ({ id: user.id, name: user.name, orgId: user.orgId, title: user.title }));
+  }
+  return getDb().users.filter((user) => user.status === 'ACTIVE' && user.orgIds.includes(contract.orgId)).slice(0, 1).map((user) => ({ id: user.id, name: user.name, orgId: user.orgId, title: user.title }));
+}
+
+function hasEnabledStage(workflow: WorkflowDefinition, stage: 'REVIEW' | 'APPROVAL'): boolean {
+  return workflow.stages.some((item) => item.stageType === stage && item.enabled);
+}
+
+/**
+ * DRAFT 免评审直接审批：
+ * 1) 唯一匹配审批流程未启用评审阶段（配置允许直接审批）；
+ * 2) 或当前 DRAFT 是审批拒绝/撤回后生成的 vN+1 重提版本（D-004 要求重提后直接回到审批）。
+ */
+function directApprovalAllowed(contract: ContractDetail): boolean {
+  const matched = matchingWorkflows(contract, 'APPROVAL');
+  if (matched.length !== 1) return false;
+  if (!hasEnabledStage(matched[0], 'REVIEW')) return true;
+  const versions = getDb().versions.filter((version) => version.contractId === contract.id);
+  const latest = [...versions].sort((a, b) => b.versionNo - a.versionNo)[0];
+  return Boolean(latest && latest.origin === 'REEDIT' && latest.status === 'DRAFT' && latest.versionNo === contract.currentVersionNo);
+}
+
+function hasActiveInstance(contractId: string): boolean {
+  const db = getDb();
+  return db.reviewRounds.some((r) => r.contractId === contractId && (r.status === 'ACTIVE' || r.status === 'FINALIZED'))
+    || db.approvals.some((a) => a.contractId === contractId && a.status === 'RUNNING')
+    || db.signs.some((s) => s.contractId === contractId && (s.status === 'PENDING' || s.status === 'SIGNING'))
+    || db.archives.some((a) => a.contractId === contractId && a.status === 'PROCESSING')
+    || db.performances.some((p) => p.contractId === contractId && p.status === 'ACTIVE');
+}
+
 function toSummary(contract: ContractDetail): ContractSummary {
   const {
     id, contractNo, name, typeId, typeName, category, counterparty, handler, status, stage,
@@ -309,7 +464,7 @@ function dashboard(me: Me): DashboardSummary {
   return {
     kpis: {
       pending: todos.length,
-      myContracts: contracts.filter((c) => c.createdBy.id === me.userId || c.handler.id === me.userId).length,
+      myContracts: contracts.length,
       reviewing: contracts.filter((c) => c.status === 'REVIEWING').length,
       pendingSign: contracts.filter((c) => c.status === 'PENDING_SIGN' || c.status === 'SIGNING').length,
       pendingArchive: contracts.filter((c) => c.status === 'ARCHIVING' || c.status === 'SIGN_COMPLETED').length,
@@ -422,12 +577,14 @@ function updateContract(me: Me, id: string, raw: unknown): ContractDetail {
   return contract;
 }
 
-function compareContract(me: Me, id: string): CompareResult {
+function compareContract(me: Me, id: string, requestedTarget?: number): CompareResult {
   const contract = readContractForMe(me, id);
   requirePermission(me, 'contract:compare');
   const versions = getDb().versions.filter((v) => v.contractId === id);
   const base = contract.currentVersionNo;
-  const target = Math.max(1, base - 1);
+  const target = requestedTarget && versions.some((version) => version.versionNo === requestedTarget)
+    ? requestedTarget
+    : Math.max(1, base - 1);
   if (versions.length < 2) {
     return {
       contractId: id,
@@ -459,6 +616,8 @@ function startReview(me: Me, contractId: string, raw: unknown): ReviewRound {
   const contract = readContractForMe(me, contractId);
   if (contract.status !== 'DRAFT') fail('ERR-4094', 409, [{ reason: '仅起草中的合同可发起评审' }]);
   if (!contract.mainFile) fail('ERR-4220', 422, [{ reason: '请先上传主合同文件' }]);
+  const match = workflowMatch(contract, 'REVIEW');
+  if (!match.allowed) fail(match.code ?? 'ERR-4220', 422, matchFailureDetails(match));
   const active = getDb().reviewRounds.find((r) => r.contractId === contractId && (r.status === 'ACTIVE' || r.status === 'FINALIZED'));
   if (active) fail('ERR-4092', 409);
   const body = asBody(raw);
@@ -614,7 +773,9 @@ function nextReviewRound(me: Me, roundId: string, raw: unknown): ReviewRound {
   };
   getDb().reviewRounds.unshift(newRound);
   contract.currentVersionNo += 1;
-  getDb().versions.push({ id: nextId('v'), contractId: contract.id, versionNo: contract.currentVersionNo, origin: 'REVIEW', status: 'SUBMITTED', createdAt: demoNow(), createdBy: { id: me.userId, name: me.name, orgId: me.primaryOrgId }, note: '评审新轮次' });
+  const reviewVersion: ContractVersion = { id: nextId('v'), contractId: contract.id, versionNo: contract.currentVersionNo, origin: 'REVIEW', status: 'SUBMITTED', createdAt: demoNow(), createdBy: { id: me.userId, name: me.name, orgId: me.primaryOrgId }, note: '评审新轮次' };
+  contract.currentVersionId = reviewVersion.id;
+  getDb().versions.push(reviewVersion);
   touch(contract);
   addAudit('REVIEW_NEXT_ROUND', me.name, `${contract.contractNo} 发起第 ${newRound.roundNo} 轮评审`);
   persistDb();
@@ -660,25 +821,48 @@ function approvalForMe(me: Me, id: string): { instance: ApprovalInstance; contra
 function startApproval(me: Me, contractId: string, raw: unknown): ApprovalInstance {
   requirePermission(me, 'approval:start');
   const contract = readContractForMe(me, contractId);
-  if (contract.status !== 'REVIEW_COMPLETED') fail('ERR-4094', 409, [{ reason: '仅评审完成的合同可发起审批' }]);
+  if (contract.status !== 'REVIEW_COMPLETED' && contract.status !== 'DRAFT') {
+    fail('ERR-4094', 409, [{ reason: '仅起草中（配置允许直接审批）或评审完成的合同可发起审批' }]);
+  }
+  if (contract.status === 'REVIEW_COMPLETED' && contract.reapprovalRequired) {
+    fail('ERR-4235', 422, [{ reason: '审批被拒绝或撤回后，须先创建 vN+1 重提版本，不能直接重提旧版本' }]);
+  }
+  const match = workflowMatch(contract, 'APPROVAL');
+  if (!match.allowed) fail(match.code ?? 'ERR-4220', 422, matchFailureDetails(match));
+  if (contract.status === 'DRAFT') {
+    if (!directApprovalAllowed(contract)) {
+      fail('ERR-4094', 409, [{ reason: '当前合同需先完成评审后才能发起审批（匹配流程启用了评审阶段）' }]);
+    }
+  }
   if (currentApprovalFor(contractId)) fail('ERR-4092', 409);
+  const workflow = getDb().workflows.find((item) => item.id === match.matched[0].id);
+  if (!workflow) fail('ERR-4220', 422, [{ reason: '匹配流程已失效，请刷新后重试' }]);
+  const stage = workflow.stages.find((item) => item.stageType === 'APPROVAL' && item.enabled);
+  if (!stage || stage.nodes.length === 0) fail('ERR-4220', 422, [{ reason: `流程「${workflow.name}」未配置审批节点` }]);
+  const nodes: ApprovalNode[] = [...stage.nodes].sort((a, b) => a.order - b.order).map((node, index) => {
+    const assignees = resolveWorkflowAssignees(node, contract);
+    if (assignees.length === 0) fail('ERR-4220', 422, [{ reason: `流程节点「${node.name}」未配置可用处理人` }]);
+    const returnTargets = node.returnMode === 'SELECTABLE'
+      ? node.returnTargetKeys
+        .map((key) => stage.nodes.find((item) => item.key === key))
+        .filter((item): item is WorkflowNode => Boolean(item))
+        .map((item) => ({ key: item.key, name: item.name }))
+      : [];
+    return {
+      key: node.key || `node-${index + 1}`,
+      seq: index + 1,
+      name: node.name,
+      status: index === 0 ? 'ACTIVE' : 'WAITING',
+      multiMode: node.multiMode,
+      assignees,
+      enteredAt: index === 0 ? demoNow() : undefined,
+      returnTargets,
+    };
+  });
   const body = asBody(raw);
-  const assigneeIds = asStringArray(body.assigneeIds);
-  const assignees = (assigneeIds.length > 0 ? assigneeIds : ['u-zhou'])
-    .map((id) => userById(id))
-    .filter((u): u is DemoUser => Boolean(u));
-  if (assignees.length === 0) fail('ERR-4222', 422);
+  void body;
   const instanceId = nextId('apv');
-  const nodes: ApprovalNode[] = [{
-    key: 'node-1',
-    seq: 1,
-    name: '法务审批',
-    status: 'ACTIVE',
-    multiMode: assignees.length > 1 ? 'ALL' : 'ALL',
-    assignees: assignees.map((u) => ({ id: u.id, name: u.name, orgId: u.orgId })),
-    enteredAt: demoNow(),
-    returnTargets: [],
-  }];
+  const first = nodes[0];
   const instance: ApprovalInstance = {
     id: instanceId,
     contractId,
@@ -689,21 +873,27 @@ function startApproval(me: Me, contractId: string, raw: unknown): ApprovalInstan
     reapproval: getDb().versions.filter((v) => v.contractId === contractId).length > 1,
     startedBy: { id: me.userId, name: me.name, orgId: me.primaryOrgId },
     startedAt: demoNow(),
-    currentNodeKey: 'node-1',
+    currentNodeKey: first.key,
     nodes,
     tasks: [],
     canWithdraw: true,
+    workflowId: workflow.id,
+    workflowName: workflow.name,
   };
-  assignees.forEach((u) => contractTask('APPROVAL', contract, '法务审批', { id: u.id, name: u.name, orgId: u.orgId }, instanceId));
+  first.assignees.forEach((u) => contractTask('APPROVAL', contract, first.name, u, instanceId));
   instance.tasks = getDb().tasks.filter((t) => t.instanceId === instanceId);
   getDb().approvals.unshift(instance);
   contract.status = 'APPROVING';
   contract.stage = 'approval';
   contract.reapprovalRequired = false;
   touch(contract);
-  markTimeline(contract, 'review', 'DONE', '评审已完成');
-  markTimeline(contract, 'approval', 'CURRENT', '审批进行中');
-  addAudit('APPROVAL_START', me.name, `${contract.contractNo} 发起审批`);
+  if (contract.currentVersionNo === 1 && !getDb().reviewRounds.some((r) => r.contractId === contractId)) {
+    markTimeline(contract, 'review', 'DONE', '免评审：按流程配置直接审批');
+  } else {
+    markTimeline(contract, 'review', 'DONE', '评审已完成');
+  }
+  markTimeline(contract, 'approval', 'CURRENT', `审批进行中（流程：${workflow.name}）`);
+  addAudit('APPROVAL_START', me.name, `${contract.contractNo} 发起审批（流程 ${workflow.code}）`);
   persistDb();
   return instance;
 }
@@ -1498,14 +1688,19 @@ function adminCreate(me: Me, resource: string, raw: unknown): unknown {
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (name.length < 2) fail('ERR-4001', 400, [{ field: 'name', reason: '请输入姓名' }]);
     if (typeof body.username === 'string' && getDb().members.some((m) => m.username === body.username)) fail('ERR-4090', 409, [{ field: 'username', reason: '登录名已存在' }]);
+    const orgIds = asStringArray(body.orgIds);
+    const primaryOrgId = typeof body.primaryOrgId === 'string' ? body.primaryOrgId : (orgIds[0] ?? null);
+    if (primaryOrgId && !orgIds.includes(primaryOrgId)) {
+      fail('ERR-4220', 422, [{ field: 'primaryOrgId', reason: '主组织必须是组织归属中的一项' }]);
+    }
     const member: AdminMember = {
       id: nextId('m'),
       name,
       username: typeof body.username === 'string' ? body.username : `demo${getDb().members.length + 1}`,
       email: typeof body.email === 'string' ? body.email : '',
       phone: typeof body.phone === 'string' ? body.phone : '',
-      orgIds: asStringArray(body.orgIds),
-      primaryOrgId: typeof body.primaryOrgId === 'string' ? body.primaryOrgId : null,
+      orgIds,
+      primaryOrgId,
       roleNames: asStringArray(body.roleNames),
       status: 'ACTIVE',
       pendingTodoCount: 0,
@@ -1646,8 +1841,21 @@ function adminUpdate(me: Me, resource: string, id: string, raw: unknown): unknow
     if (typeof body.name === 'string') item.name = body.name;
     if (typeof body.email === 'string') item.email = body.email;
     if (typeof body.phone === 'string') item.phone = body.phone;
-    if (Array.isArray(body.orgIds)) item.orgIds = asStringArray(body.orgIds);
+    if (Array.isArray(body.orgIds)) {
+      item.orgIds = asStringArray(body.orgIds);
+      if (item.primaryOrgId && !item.orgIds.includes(item.primaryOrgId)) item.primaryOrgId = item.orgIds[0] ?? null;
+    }
+    if (body.primaryOrgId !== undefined) {
+      const nextPrimary = typeof body.primaryOrgId === 'string' ? body.primaryOrgId : null;
+      if (nextPrimary && !item.orgIds.includes(nextPrimary)) {
+        fail('ERR-4220', 422, [{ field: 'primaryOrgId', reason: '主组织必须是组织归属中的一项' }]);
+      }
+      item.primaryOrgId = nextPrimary;
+    }
     if (Array.isArray(body.roleNames)) item.roleNames = asStringArray(body.roleNames);
+    if (body.status === 'DISABLED' && item.status === 'ACTIVE' && item.pendingTodoCount > 0) {
+      fail('ERR-4220', 422, [{ reason: `该成员有 ${item.pendingTodoCount} 条未完成待办，请通过停用并转交待办处理` }]);
+    }
     if (body.status === 'ACTIVE' || body.status === 'DISABLED') item.status = body.status;
     persistDb();
     return item;
@@ -1769,6 +1977,46 @@ function adminDelete(me: Me, resource: string, id: string): { ok: true } {
   return { ok: true };
 }
 
+function disableAdminMember(me: Me, id: string, raw: unknown): AdminMember {
+  requireAdmin(me, 'admin:member:manage');
+  const member = getDb().members.find((m) => m.id === id);
+  if (!member) fail('ERR-4040', 404);
+  if (member.status === 'DISABLED') return member;
+  const body = asBody(raw);
+  const markPending = body.markPending === true;
+  const transferToUserId = typeof body.transferToUserId === 'string' ? body.transferToUserId : '';
+  const pending = member.pendingTodoCount;
+  if (pending > 0) {
+    if (markPending) {
+      member.pendingTransfer = true;
+      member.transferToUserId = null;
+    } else {
+      const target = getDb().members.find((m) => m.id === transferToUserId && m.status === 'ACTIVE');
+      if (!target || target.id === member.id) {
+        fail('ERR-4220', 422, [{ field: 'transferToUserId', reason: `该成员有 ${pending} 条未完成待办，请选择转交人或标记待转交` }]);
+      }
+      member.pendingTransfer = false;
+      member.transferToUserId = target.id;
+      member.pendingTodoCount = 0;
+      target.pendingTodoCount += pending;
+      getDb().messages.unshift({
+        id: nextId('msg'),
+        title: '待办转交（演示）',
+        summary: `${member.name} 的 ${pending} 条未完成待办已转交给您。`,
+        type: 'TODO',
+        read: false,
+        createdAt: demoNow(),
+        jumpUrl: '/tasks',
+        targetExists: true,
+      });
+    }
+  }
+  member.status = 'DISABLED';
+  addAudit('MEMBER_DISABLE', me.name, `${member.name} 停用${pending > 0 ? `（${pending} 条待办${markPending ? '标记待转交' : '已转交'}）` : ''}`);
+  persistDb();
+  return member;
+}
+
 // ---------- 主分发 ----------
 
 function dispatch(ctx: SessionContext | null, method: string, path: string, query: Record<string, string | undefined>, body: unknown): unknown {
@@ -1839,24 +2087,36 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
     if (parts.length === 2 && method === 'GET') {
       const contract = readContractForMe(me, contractId);
       contract.permissions = me.permissions;
+      contract.directApprovalAllowed = contract.status === 'DRAFT' ? directApprovalAllowed(contract) : false;
       return contract;
     }
     if (parts.length === 2 && method === 'PATCH') return updateContract(me, contractId, body);
     if (parts.length === 2 && method === 'DELETE') {
       const contract = readContractForMe(me, contractId);
       requirePermission(me, 'contract:delete');
-      if (contract.status !== 'DRAFT') fail('ERR-4094', 409);
+      const reason = typeof asBody(body).reason === 'string' ? String(asBody(body).reason).trim() : '';
+      if (reason.length < 5) fail('ERR-4001', 400, [{ field: 'reason', reason: '删除原因至少填写 5 个字符' }]);
+      if (contract.status !== 'DRAFT') fail('ERR-4094', 409, [{ reason: '仅起草中的合同可删除' }]);
+      if (contract.createdBy.id !== me.userId) fail('ERR-4030', 403, [{ reason: '仅合同经办人可删除草稿' }]);
+      if (hasActiveInstance(contractId)) fail('ERR-4220', 422, [{ reason: '合同存在进行中的流程实例，不能删除' }]);
       contract.deleted = true;
       touch(contract);
+      addAudit('CONTRACT_DELETE', me.name, `${contract.contractNo} 软删除：${reason}`);
       persistDb();
       return { ok: true };
     }
     if (parts[2] === 'cancel' && method === 'POST') {
       const contract = readContractForMe(me, contractId);
       requirePermission(me, 'contract:cancel');
+      const reason = typeof asBody(body).reason === 'string' ? String(asBody(body).reason).trim() : '';
+      if (reason.length < 5) fail('ERR-4001', 400, [{ field: 'reason', reason: '作废原因至少填写 5 个字符' }]);
+      if (contract.status !== 'DRAFT') fail('ERR-4094', 409, [{ reason: '仅起草中的合同可作废' }]);
+      if (contract.createdBy.id !== me.userId) fail('ERR-4030', 403, [{ reason: '仅合同经办人可作废草稿' }]);
+      if (hasActiveInstance(contractId)) fail('ERR-4220', 422, [{ reason: '合同存在进行中的流程实例，不能作废' }]);
       contract.status = 'CANCELLED';
       touch(contract);
-      markTimeline(contract, 'draft', 'EXCEPTION', '合同已作废');
+      markTimeline(contract, 'draft', 'EXCEPTION', `合同已作废：${reason}`);
+      addAudit('CONTRACT_CANCEL', me.name, `${contract.contractNo} 作废：${reason}`);
       persistDb();
       return { ok: true };
     }
@@ -1874,7 +2134,7 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
       contract.status = 'DRAFT';
       contract.stage = 'draft';
       contract.changedVersionNo = 0;
-      db.versions.push({
+      const reeditVersion: ContractVersion = {
         id: nextId('v'),
         contractId,
         versionNo: contract.currentVersionNo,
@@ -1883,7 +2143,9 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
         createdAt: demoNow(),
         createdBy: { id: me.userId, name: me.name, orgId: me.primaryOrgId },
         note: '审批重提版本',
-      });
+      };
+      contract.currentVersionId = reeditVersion.id;
+      db.versions.push(reeditVersion);
       touch(contract);
       markTimeline(contract, 'approval', 'EXCEPTION', '审批拒绝后创建重提版本');
       persistDb();
@@ -1893,7 +2155,14 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
       const contract = readContractForMe(me, contractId);
       return contract.timeline;
     }
-    if (parts[2] === 'compare' && method === 'GET') return compareContract(me, contractId);
+    if (parts[2] === 'compare' && method === 'GET') {
+      const target = query.targetVersionNo ? Number(query.targetVersionNo) : undefined;
+      return compareContract(me, contractId, Number.isFinite(target) ? target : undefined);
+    }
+    if (parts[2] === 'workflow-match' && method === 'GET') {
+      const contract = readContractForMe(me, contractId);
+      return workflowMatch(contract, query.stage === 'APPROVAL' ? 'APPROVAL' : 'REVIEW');
+    }
     if (parts[2] === 'form' && method === 'GET') {
       const contract = readContractForMe(me, contractId);
       return { schema: contract.formSchema, data: contract.formData, readonly: contract.status !== 'DRAFT' };
@@ -1919,7 +2188,7 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
     }
     if (parts[2] === 'comments' && method === 'GET') {
       readContractForMe(me, contractId);
-      const scope = query.scope === 'EXTERNAL' ? 'EXTERNAL' : undefined;
+      const scope = query.scope === 'EXTERNAL' ? 'EXTERNAL' : query.scope === 'INTERNAL' ? 'INTERNAL' : undefined;
       return db.comments.filter((c) => c.contractId === contractId && (!scope || c.scope === scope));
     }
     if (parts[2] === 'comments' && method === 'POST') {
@@ -2040,7 +2309,8 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
     }
     if (parts[2] === 'comments' && method === 'GET') {
       const { round } = reviewRoundForMe(me, roundId);
-      return db.comments.filter((c) => c.contractId === round.contractId);
+      const scope = query.scope === 'EXTERNAL' ? 'EXTERNAL' : query.scope === 'INTERNAL' ? 'INTERNAL' : undefined;
+      return db.comments.filter((c) => c.contractId === round.contractId && (!scope || c.scope === scope));
     }
     if (parts[2] === 'comments' && method === 'POST') {
       const { round } = reviewRoundForMe(me, roundId);
@@ -2108,7 +2378,12 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
       const { instance, contract } = signForMe(me, instanceId);
       requirePermission(me, 'sign:handle');
       if (instance.status !== 'SIGNING') fail('ERR-4094', 409);
-      const task = db.tasks.find((t) => t.instanceId === instance.id && t.status === 'PENDING');
+      const activeNode = instance.nodes.find((n) => n.status === 'ACTIVE');
+      if (!activeNode) fail('ERR-4094', 409, [{ reason: '签署实例没有进行中的节点' }]);
+      if (activeNode.name !== '用印登记') {
+        fail('ERR-4094', 409, [{ reason: '用印登记已提交，请使用“签署确认”完成签署，不能重复提交用印表单' }]);
+      }
+      const task = db.tasks.find((t) => t.instanceId === instance.id && t.status === 'PENDING' && t.nodeName === activeNode.name);
       if (!task || task.assignee.id !== me.userId) fail('ERR-4030', 403, [{ reason: '你不是当前节点处理人' }]);
       const payload = asBody(body);
       const sealDate = typeof payload.sealDate === 'string' ? payload.sealDate : '';
@@ -2116,11 +2391,8 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
       const copies = Number(payload.copies ?? 0);
       if (!Number.isInteger(copies) || copies < 1 || copies > 99) fail('ERR-4001', 400, [{ field: 'copies', reason: '份数须为 1–99 的整数' }]);
       task.status = 'DONE';
-      const activeNode = instance.nodes.find((n) => n.status === 'ACTIVE');
-      if (activeNode) {
-        activeNode.status = 'COMPLETED';
-        activeNode.finishedAt = demoNow();
-      }
+      activeNode.status = 'COMPLETED';
+      activeNode.finishedAt = demoNow();
       const next = instance.nodes.find((n) => n.status === 'WAITING');
       if (next) {
         next.status = 'ACTIVE';
@@ -2147,7 +2419,32 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
       };
       instance.tasks = db.tasks.filter((t) => t.instanceId === instance.id);
       touch(contract);
-      addAudit('SIGN_SEAL', me.name, `${contract.contractNo} 用印登记确认`);
+      addAudit('SIGN_SEAL', me.name, `${contract.contractNo} 用印登记确认（仅记录一次）`);
+      persistDb();
+      return instance;
+    }
+    if (parts[2] === 'confirm' && method === 'POST') {
+      const { instance, contract } = signForMe(me, instanceId);
+      requirePermission(me, 'sign:handle');
+      if (instance.status !== 'SIGNING') fail('ERR-4094', 409);
+      if (!instance.seal) fail('ERR-4220', 422, [{ reason: '请先完成用印登记，再进行签署确认' }]);
+      const activeNode = instance.nodes.find((n) => n.status === 'ACTIVE');
+      if (!activeNode || activeNode.name !== '签署确认') fail('ERR-4094', 409, [{ reason: '当前节点不是签署确认' }]);
+      const task = db.tasks.find((t) => t.instanceId === instance.id && t.status === 'PENDING' && t.nodeName === activeNode.name);
+      if (!task || task.assignee.id !== me.userId) fail('ERR-4030', 403, [{ reason: '你不是当前节点处理人' }]);
+      task.status = 'DONE';
+      activeNode.status = 'COMPLETED';
+      activeNode.finishedAt = demoNow();
+      instance.allowedReturnTargets = [];
+      instance.status = 'COMPLETED';
+      instance.finishedAt = demoNow();
+      contract.status = 'SIGN_COMPLETED';
+      contract.stage = 'archive';
+      markTimeline(contract, 'sign', 'DONE', '签署完成（用印登记 + 签署确认）');
+      markTimeline(contract, 'archive', 'CURRENT', '待发起归档');
+      instance.tasks = db.tasks.filter((t) => t.instanceId === instance.id);
+      touch(contract);
+      addAudit('SIGN_CONFIRM', me.name, `${contract.contractNo} 签署确认，签署完成`);
       persistDb();
       return instance;
     }
@@ -2344,6 +2641,9 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
       let items = db.tasks.filter((t) => t.assignee.id === me.userId);
       if (query.type && query.type !== 'ALL') items = items.filter((t) => t.type === query.type);
       if (query.status && query.status !== 'ALL') items = items.filter((t) => t.status === query.status);
+      if (query.contract && query.contract !== 'ALL') items = items.filter((t) => t.contractId === query.contract);
+      if (query.arrivedFrom) items = items.filter((t) => t.arrivedAt.slice(0, 10) >= query.arrivedFrom!);
+      if (query.arrivedTo) items = items.filter((t) => t.arrivedAt.slice(0, 10) <= query.arrivedTo!);
       items = items.filter((t) => matchesKeyword(query.keyword, [t.contractNo, t.contractName, t.title]));
       return pageOf(items, query);
     }
@@ -2405,6 +2705,9 @@ function dispatch(ctx: SessionContext | null, method: string, path: string, quer
       if (parts.length === 2 && method === 'POST') return adminCreate(me, 'orgs', body);
       if (parts[2] && parts.length === 3 && method === 'PUT') return adminUpdate(me, 'orgs', parts[2], body);
       if (parts[2] && parts.length === 3 && method === 'DELETE') return adminDelete(me, 'orgs', parts[2]);
+    }
+    if (resource === 'members' && parts[2] && parts[3] === 'disable' && method === 'POST') {
+      return disableAdminMember(me, parts[2], body);
     }
     if (resource === 'workflows' && parts[2] && parts[2] !== '') {
       const workflow = db.workflows.find((w) => w.id === parts[2]);

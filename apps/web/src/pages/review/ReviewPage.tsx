@@ -42,7 +42,11 @@ export function ReviewPage() {
 
   const contractQuery = useQuery({ queryKey: qk.contract(id), queryFn: () => contractsApi.detail(id), enabled: Boolean(id) });
   const roundsQuery = useQuery({ queryKey: qk.review(id), queryFn: () => reviewsApi.rounds(id), enabled: Boolean(id) });
-  const commentsQuery = useQuery({ queryKey: ['contract', id, 'comments'], queryFn: () => contractsApi.comments(id), enabled: Boolean(id) });
+  const commentsQuery = useQuery({
+    queryKey: ['contract', id, 'comments', commentScope],
+    queryFn: () => contractsApi.comments(id, commentScope),
+    enabled: Boolean(id),
+  });
   const usersQuery = useQuery({ queryKey: ['meta', 'users'], queryFn: () => metaApi.users(), staleTime: 60000 });
 
   const round = useMemo(() => {
@@ -242,18 +246,19 @@ export function ReviewPage() {
                   </ul>
                 </SectionCard>
 
-                <SectionCard title="留言" description="内部留言与外部评审留言分开展示，外部留言标注来源">
-                  <div className="mb-3 flex gap-2">
-                    <Button size="sm" variant={commentScope === 'INTERNAL' ? 'primary' : 'secondary'} onClick={() => setCommentScope('INTERNAL')}>内部</Button>
-                    <Button size="sm" variant={commentScope === 'EXTERNAL' ? 'primary' : 'secondary'} onClick={() => setCommentScope('EXTERNAL')}>外部可见</Button>
+                <SectionCard title="留言" description="内部视图仅显示内部留言；外部视图仅显示外部评审留言，避免内部信息混入外部视图">
+                  <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="留言可见范围">
+                    <Button size="sm" variant={commentScope === 'INTERNAL' ? 'primary' : 'secondary'} aria-pressed={commentScope === 'INTERNAL'} onClick={() => setCommentScope('INTERNAL')}>内部留言</Button>
+                    <Button size="sm" variant={commentScope === 'EXTERNAL' ? 'primary' : 'secondary'} aria-pressed={commentScope === 'EXTERNAL'} onClick={() => setCommentScope('EXTERNAL')}>外部可见</Button>
+                    <span className="text-xs text-ink-secondary">当前视图：{commentScope === 'INTERNAL' ? '仅内部留言' : '仅外部评审留言'}</span>
                   </div>
                   <form onSubmit={(event) => { event.preventDefault(); void addComment(); }} className="space-y-2">
                     <Textarea label="新增留言" value={comment} onChange={(event) => setComment(event.target.value)} rows={3} maxLength={1000} />
                     <div className="flex justify-end"><Button type="submit" size="sm" disabled={!comment.trim()}>发送留言</Button></div>
                   </form>
-                  <AsyncBoundary loading={commentsQuery.isLoading} error={commentsQuery.error} onRetry={() => { void commentsQuery.refetch(); }} empty={(commentsQuery.data?.length ?? 0) === 0} emptyState={<EmptyState title="暂无留言" />} skeleton={<TableSkeleton rows={3} columns={2} />}>
+                  <AsyncBoundary loading={commentsQuery.isLoading} error={commentsQuery.error} onRetry={() => { void commentsQuery.refetch(); }} empty={(commentsQuery.data?.length ?? 0) === 0} emptyState={<EmptyState title={commentScope === 'INTERNAL' ? '暂无内部留言' : '暂无外部评审留言'} description={commentScope === 'INTERNAL' ? '内部讨论仅内部可见。' : '外部评审人提交的留言会显示在这里。'} />} skeleton={<TableSkeleton rows={3} columns={2} />}>
                     <ul className="mt-3 space-y-2">
-                      {(commentsQuery.data ?? []).map((item) => (
+                      {(commentsQuery.data ?? []).filter((item) => item.scope === commentScope).map((item) => (
                         <li key={item.id} className="rounded-control border border-line px-3 py-2">
                           <p className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
                             <span className="font-medium text-ink">{item.user.name}</span>

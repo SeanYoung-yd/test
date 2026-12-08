@@ -184,6 +184,9 @@ const contractNames: Array<{ id: string; no: string; name: string; type: string;
   { id: 'ct-0026', no: 'CT-2026-0026', name: '年度会议场地服务合同', type: '服务合同', counterparty: '北京示例会务有限公司', amount: '180000.00', status: 'PENDING_SIGN' },
   { id: 'ct-0027', no: 'CT-2026-0027', name: '集团官网运维服务合同', type: '服务合同', counterparty: '深圳示例网络有限公司', amount: '260000.00', status: 'SIGN_COMPLETED' },
   { id: 'ct-0028', no: 'CT-2026-0028', name: '华北区域保洁服务合同', type: '服务合同', counterparty: '北京示例清洁服务有限公司', amount: '144000.00', status: 'ARCHIVED' },
+  // 流程匹配验证数据：保密协议同时命中通用流程与专用流程（多匹配 ERR-4223）；劳动合同为免评审直接审批。
+  { id: 'ct-0029', no: 'CT-2026-0029', name: '数据保密协议（多流程匹配验证）', type: '保密协议', counterparty: '北京示例数据服务有限公司', amount: '50000.00', status: 'REVIEW_COMPLETED' },
+  { id: 'ct-0030', no: 'CT-2026-0030', name: '劳动合同（免评审直接审批验证）', type: '劳动合同', counterparty: '陈晓', amount: '40000.00', status: 'DRAFT' },
 ];
 
 
@@ -1174,7 +1177,68 @@ function buildAdmin(): {
           { key: 'performance-1', name: '履约登记', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-wu'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'DISABLED' },
         ] },
       ],
-      conditions: [{ field: 'amount', operator: 'GT', value: '100000' }],
+      conditions: [
+        { field: 'typeId', operator: 'EQ', value: 'type-5' },
+        { field: 'orgId', operator: 'EQ', value: 'org-north' },
+      ],
+    },
+    {
+      id: 'wf-7', name: '通用合同主流程', code: 'WF-CONTRACT-07', bizType: 'CONTRACT', status: 'PUBLISHED', version: 2, updatedAt: '2026-12-06T11:00:00+08:00',
+      stages: [
+        { key: 'review', name: '合同评审', stageType: 'REVIEW', enabled: true, nodes: [
+          { key: 'review-1', name: '法务评审', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-lin'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'FIRST_NODE_ONLY' },
+        ] },
+        { key: 'approval', name: '合同审批', stageType: 'APPROVAL', enabled: true, nodes: [
+          { key: 'approval-1', name: '法务审批', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-zhou'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'ALLOWED' },
+        ] },
+        { key: 'sign', name: '线下签署', stageType: 'SIGN', enabled: true, nodes: [
+          { key: 'sign-1', name: '用印登记', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-he'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'ALLOWED' },
+        ] },
+        { key: 'archive', name: '线上归档', stageType: 'ARCHIVE', enabled: true, nodes: [
+          { key: 'archive-1', name: '归档审核', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-zhao'], multiMode: 'ALL', returnMode: 'PREV_ONLY', returnTargetKeys: [], withdrawMode: 'ALLOWED' },
+        ] },
+        { key: 'performance', name: '合同履约', stageType: 'PERFORMANCE', enabled: true, nodes: [
+          { key: 'performance-1', name: '履约登记', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-wu'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'DISABLED' },
+        ] },
+      ],
+      conditions: [
+        { field: 'typeId', operator: 'IN', value: 'type-1,type-2,type-3,type-4,type-6,type-8' },
+        { field: 'orgId', operator: 'EQ', value: 'org-north' },
+      ],
+    },
+    {
+      id: 'wf-8', name: '保密协议专用审批流程', code: 'WF-CONTRACT-08', bizType: 'CONTRACT', status: 'PUBLISHED', version: 1, updatedAt: '2026-12-06T12:00:00+08:00',
+      stages: [
+        { key: 'approval', name: '保密协议审批', stageType: 'APPROVAL', enabled: true, nodes: [
+          { key: 'approval-1', name: '保密审批', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-fa'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'ALLOWED' },
+        ] },
+      ],
+      conditions: [
+        { field: 'typeId', operator: 'EQ', value: 'type-6' },
+        { field: 'orgId', operator: 'EQ', value: 'org-north' },
+      ],
+    },
+    {
+      id: 'wf-9', name: '劳动合同免评审直接审批流程', code: 'WF-CONTRACT-09', bizType: 'CONTRACT', status: 'PUBLISHED', version: 1, updatedAt: '2026-12-06T13:00:00+08:00',
+      stages: [
+        { key: 'review', name: '合同评审', stageType: 'REVIEW', enabled: false, nodes: [] },
+        { key: 'approval', name: '合同审批', stageType: 'APPROVAL', enabled: true, nodes: [
+          { key: 'approval-1', name: '法务审批', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-zhou'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'ALLOWED' },
+        ] },
+        { key: 'sign', name: '线下签署', stageType: 'SIGN', enabled: true, nodes: [
+          { key: 'sign-1', name: '用印登记', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-he'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'ALLOWED' },
+        ] },
+        { key: 'archive', name: '线上归档', stageType: 'ARCHIVE', enabled: true, nodes: [
+          { key: 'archive-1', name: '归档审核', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-zhao'], multiMode: 'ALL', returnMode: 'PREV_ONLY', returnTargetKeys: [], withdrawMode: 'ALLOWED' },
+        ] },
+        { key: 'performance', name: '合同履约', stageType: 'PERFORMANCE', enabled: true, nodes: [
+          { key: 'performance-1', name: '履约登记', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-wu'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'DISABLED' },
+        ] },
+      ],
+      conditions: [
+        { field: 'typeId', operator: 'EQ', value: 'type-7' },
+        { field: 'orgId', operator: 'EQ', value: 'org-north' },
+      ],
     },
     { id: 'wf-2', name: '简易审批流程', code: 'WF-APPROVAL-02', bizType: 'APPROVAL', status: 'PUBLISHED', version: 1, updatedAt: '2026-12-05T10:00:00+08:00', stages: [{ key: 'approval', name: '合同审批', stageType: 'APPROVAL', enabled: true, nodes: [{ key: 'n1', name: '法务审批', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-zhou'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'ALLOWED' }] }], conditions: [] },
     { id: 'wf-3', name: '线下签署流程', code: 'WF-SIGN-03', bizType: 'SIGN', status: 'PUBLISHED', version: 2, updatedAt: '2026-12-04T10:00:00+08:00', stages: [{ key: 'sign', name: '线下签署', stageType: 'SIGN', enabled: true, nodes: [{ key: 'n1', name: '用印登记', order: 1, type: 'USER_TASK', assigneeStrategy: 'FIXED_USER', assigneeIds: ['u-he'], multiMode: 'ALL', returnMode: 'DISABLED', returnTargetKeys: [], withdrawMode: 'ALLOWED' }] }], conditions: [] },

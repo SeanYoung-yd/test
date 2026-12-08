@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Bell, Menu, Plus, UserRound } from 'lucide-react';
@@ -12,9 +13,10 @@ import { ROLE_DEFINITIONS } from '@/domain/permissions';
 interface TopbarProps {
   onOpenMenu: () => void;
   navOpen: boolean;
+  menuButtonRef?: RefObject<HTMLButtonElement>;
 }
 
-export function Topbar({ onOpenMenu, navOpen }: TopbarProps) {
+export function Topbar({ onOpenMenu, navOpen, menuButtonRef }: TopbarProps) {
   const { me, logout } = useAuth();
   const { success, error } = useToast();
   const navigate = useNavigate();
@@ -51,7 +53,7 @@ export function Topbar({ onOpenMenu, navOpen }: TopbarProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-surface backdrop-blur">
       <div className="flex h-14 items-center gap-2 px-4 md:px-6">
-        <button type="button" onClick={onOpenMenu} className="rounded-control p-2 text-ink-secondary hover:bg-subtle md:hidden" aria-label="打开导航菜单" aria-controls="app-sidebar" aria-expanded={navOpen}>
+        <button ref={menuButtonRef} type="button" onClick={onOpenMenu} className="rounded-control p-2 text-ink-secondary hover:bg-subtle md:hidden" aria-label="打开导航菜单" aria-controls="app-sidebar" aria-expanded={navOpen}>
           <Menu className="h-5 w-5" aria-hidden="true" />
         </button>
         <div className="min-w-0 flex-1">

@@ -12,6 +12,7 @@ import type {
   PerformancePlanDraft,
   StageTab,
   TimelineNode,
+  WorkflowMatchResult,
 } from '@/api/types';
 
 export interface ContractListResult extends PageResult<ContractSummary> {
@@ -71,8 +72,11 @@ export const contractsApi = {
   timeline(id: string): Promise<TimelineNode[]> {
     return request<TimelineNode[]>('GET', `/contracts/${id}/timeline`);
   },
-  compare(id: string): Promise<CompareResult> {
-    return request<CompareResult>('GET', `/contracts/${id}/compare`);
+  compare(id: string, targetVersionNo?: number): Promise<CompareResult> {
+    return request<CompareResult>('GET', `/contracts/${id}/compare`, { query: targetVersionNo ? { targetVersionNo: String(targetVersionNo) } : undefined });
+  },
+  workflowMatch(id: string, stage: 'REVIEW' | 'APPROVAL'): Promise<WorkflowMatchResult> {
+    return request<WorkflowMatchResult>('GET', `/contracts/${id}/workflow-match`, { query: { stage } });
   },
   form(id: string): Promise<ContractFormResult> {
     return request<ContractFormResult>('GET', `/contracts/${id}/form`);

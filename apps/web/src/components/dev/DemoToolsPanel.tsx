@@ -100,11 +100,11 @@ export function DemoToolsPanel() {
             <span>模拟离线（请求立即失败）</span>
           </label>
           <div className="rounded-control border border-line bg-subtle px-3 py-2 text-xs text-ink-secondary">
-            <p>种子版本：<span className="font-mono">{config?.seedVersion ?? '2026-12-08.1'}</span></p>
+            <p>种子版本：<span className="font-mono">{config?.seedVersion ?? '2026-12-08.2'}</span></p>
             <p>当前模式：mock（无真实后端请求）</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="danger" size="sm" onClick={() => { void doReset(); }} loading={pending} icon={<RefreshCw className="h-4 w-4" aria-hidden="true" />}>重置演示数据</Button>
+            <Button variant="danger" size="sm" allowOffline onClick={() => { void doReset(); }} loading={pending} icon={<RefreshCw className="h-4 w-4" aria-hidden="true" />}>重置演示数据</Button>
             <Button variant="secondary" size="sm" onClick={() => setCrash(true)} icon={<Bug className="h-4 w-4" aria-hidden="true" />}>触发渲染异常</Button>
           </div>
           <p className="flex items-start gap-1.5 text-xs text-warning">

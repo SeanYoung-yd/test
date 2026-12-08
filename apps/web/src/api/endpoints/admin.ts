@@ -40,7 +40,7 @@ export const adminApi = {
     return request<AdminMember>('PUT', `/admin/members/${id}`, { body });
   },
   disableMember(id: string, body: { transferToUserId?: string; markPending: boolean }): Promise<AdminMember> {
-    return request<AdminMember>('PUT', `/admin/members/${id}`, { body: { ...body, status: 'DISABLED' } });
+    return request<AdminMember>('POST', `/admin/members/${id}/disable`, { body });
   },
   orgs(): Promise<AdminOrg[]> {
     return request<AdminOrg[]>('GET', '/admin/orgs/tree');
