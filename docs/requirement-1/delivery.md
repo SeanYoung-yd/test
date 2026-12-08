@@ -12,17 +12,19 @@
 | 基线 | `005eb23b0d4b8db2f6203432d6e22496e3bf720d`（`origin/main`，v0.1 文档归档合并提交） |
 | 归档路径 | `test/docs/requirement-1/` |
 | 归档内容提交 | `2a55a71257412145e599c74a6fd3fcd603f522db` |
-| PR / MR | **已创建**：PR #2，https://github.com/SeanYoung-yd/test/pull/2；创建时为 draft，交付说明提交推送后转 ready |
-| 合并到 `main` | 截至本归档副本提交时**未合并**；本节点随后通过 GitHub PR 执行合并并核验远端 `main`，合并提交 SHA 与核验结果回填工作区根目录 `delivery.md` 终稿 |
+| PR / MR | **已创建并合并**：PR #2，https://github.com/SeanYoung-yd/test/pull/2；合并提交 `fa384fdfb69a9499dcd31bff8f2903d9be31d8b5` |
+| 合并到 `main` | **已合并**：PR #2 合并提交 `fa384fdfb69a9499dcd31bff8f2903d9be31d8b5` 已进入 `origin/main`；已核验提交祖先关系与归档文件哈希 |
 | 上线 / 部署 | **不适用 / 未上线**（纯文档交付，无部署单元） |
 | 验证等级 | 文档静态核对 + 独立评审门禁 **pass** + 人工门禁批准；**未实现、未构建、未执行数据库迁移/接口/浏览器/测试/压测/安全/UAT，未上线** |
+
+> 本文件（工作区根目录）为**合并后终稿**。仓库内 `docs/requirement-1/delivery.md` 是合并前快照（提交 `68dd04e3c912a6b1189046c21803dd92bec973ac`），其中“截至本归档副本提交时未合并”为当时状态；合并证据以本终稿 §8.2 为准。
 
 ## 1. 交付结论
 
 1. 本运行已完成 `requirement.md` v0.2、`design.md` v0.4、`review.md`（第 5 轮）、`decisions.md`（D-001..D-010）与 `delivery.md`（本文件）。四份被交付文档已按核对后的原文复制到 `test/docs/requirement-1/`，形成归档提交 `2a55a71`。
 2. 独立评审结论为 **pass（无阻断）**：R4-01（合同 `REVIEW_COMPLETED` 首次审批与拒绝/撤回后重提的守卫拆分）与 R4-03（`CANCELLED` 默认不可见）均已按设计文本关闭；D-001..D-010 无未落地项；28 FR、213 条 FR AC、26 条 AC-D 在需求与设计两侧集合一致，二期 12 条标注一致。
 3. 人工门禁已批准继续（`.agentflow/inputs/accept/decision.md`，原文“Approved by a human gate. 人工批准继续”）。该批准允许进入交付归档，**不**等于业务 UAT、实现验收或上线批准。
-4. 工作分支已推送远端，PR #2 已创建。归档副本中的全部 AC 仍是**未执行的测试规格**；本文件不把设计文本闭环写成“已实现/已测试/已验收”。
+4. 工作分支已推送远端；PR #2 已创建并合并，合并提交 `fa384fdf…` 已进入 `origin/main`。归档副本中的全部 AC 仍是**未执行的测试规格**；本文件不把设计文本闭环写成“已实现/已测试/已验收”。
 5. 本任务为**文档交付**，没有代码工程、`mr-body.md`、构建产物或可部署单元；因此不存在可引用的工程 PR/MR。PR #2 是文档归档 PR，不是代码合并请求。
 
 ## 2. 完成范围
@@ -83,8 +85,9 @@
 | 源分支 | `feature/requirement-1-20261208-0558` |
 | 目标分支 | `main` |
 | 归档内容候选 SHA | `2a55a71257412145e599c74a6fd3fcd603f522db` |
-| 交付说明提交 | 本文件所在提交（PR head）；其 SHA 无法在自身内容中固化，按 PR #2 的 head 记录 |
-| 合并候选 | PR #2 head（归档内容 + delivery.md）；以 PR #2 的 head SHA 为准 |
+| 交付说明提交 | `68dd04e3c912a6b1189046c21803dd92bec973ac`（PR #2 head，含本文件） |
+| 合并候选 | PR #2 head `68dd04e3c912a6b1189046c21803dd92bec973ac` |
+| 合并提交 / 状态 | `fa384fdfb69a9499dcd31bff8f2903d9be31d8b5`；**已合并** |
 | `mr-body.md` | 不适用：本任务无代码工程交付，未生成 `mr-body.md` |
 
 ## 4. 需求与设计覆盖核对
@@ -140,6 +143,8 @@
 - D-001..D-010 未覆盖的 U-01..U-11 已给出业务结论；
 - 评审中的非阻断项已全部修复；
 - 系统已实现、已构建、已测试、已通过 UAT 或已上线。
+
+本次归档依据的**已验收文档**为：`requirement.md` v0.2（REQ-MF3-001）、`design.md` v0.4（DES-MF3-001）、`review.md`（第 5 轮，pass）；三份文档与 `decisions.md` 已按 §3.1 的哈希归档。人工门禁批准的仅是“继续进入交付归档”，不是对上述文档的业务 UAT 或实现验收。
 
 ### 5.3 文档头状态说明
 
@@ -225,24 +230,39 @@
 | 工作区根交付物 | 已完成 | `requirement.md`、`design.md`、`review.md`、`decisions.md`、`delivery.md` |
 | 仓库文档归档 | **已提交** | `test/docs/requirement-1/`；归档提交 `2a55a71` |
 | 工作分支 | **已推送** | `origin/feature/requirement-1-20261208-0558`；基于 `005eb23` |
-| PR / MR | **已创建** | PR #2：https://github.com/SeanYoung-yd/test/pull/2；创建时 draft，交付说明提交后转 ready |
-| 候选 SHA | **已登记** | 归档内容 `2a55a71`；合并候选为 PR #2 head（含本文件）；PR 描述在推送后回填最终 head SHA |
-| 合并 `main` | 截至本归档副本提交时**未合并** | 本节点随后通过 GitHub PR 合并并核验远端 `main`；合并提交 SHA 与核验结果写入工作区根目录 `delivery.md` 终稿 |
+| PR / MR | **已创建并合并** | PR #2：https://github.com/SeanYoung-yd/test/pull/2；head `68dd04e3…`；base `main` `005eb23` |
+| 候选 SHA | **已登记** | 归档内容 `2a55a71`；交付说明提交 `68dd04e3`；合并候选为 PR #2 head |
+| 合并 `main` | **已合并并核验** | 合并提交 `fa384fdfb69a9499dcd31bff8f2903d9be31d8b5`；`origin/main` 已包含该提交及 `68dd04e3`、`2a55a71` |
 | 上线 / 部署 | **不适用 / 未上线** | 纯文档交付，无部署单元 |
 | 回滚 | 不适用（文档） | 如合并后需回退，由仓库维护者通过新 PR 回退；不得改写历史提交 |
 
-### 8.1 合并与核验口径
+### 8.1 合并过程与检查
 
-1. 仅推送工作分支 `feature/requirement-1-20261208-0558`；不直接推送 `main`，`main` 只由 GitHub PR 合并更新。
-2. 合并前检查 PR 的 base/head、候选提交、diff 范围与 GitHub 合并条件；若出现冲突、权限错误、必需检查失败或候选变化，停止合并并报告具体阻塞。
-3. 合并后以远端 `origin/main` 是否包含 PR 合并提交为准，核验命令：`git fetch origin main`、`git log --oneline origin/main -3`、`git merge-base --is-ancestor <merge_sha> origin/main`。
-4. 本归档副本是**合并前快照**；合并提交 SHA 与核验结果在工作区根目录 `delivery.md` 终稿中回填，避免在文档内固化自身提交 SHA 造成循环。
+1. 仅推送工作分支 `feature/requirement-1-20261208-0558`；未直接推送 `main`，`main` 由 GitHub PR #2 合并更新。
+2. 合并前检查：PR base=`main` `005eb23`、head=`68dd04e3`；`mergeable=true`、`mergeable_state=clean`；变更文件仅 `docs/requirement-1/` 下 5 个文档；commit status 为空、check-runs 为 0；未发现冲突、权限错误或必需检查失败。
+3. 以 `merge` 方式合并，生成合并提交 `fa384fdf…`；PR 状态 closed/merged。
+4. 合并后核验远端 `origin/main` 的提交祖先关系与归档文件哈希，见 §8.2。
+5. 本节点未暴露独立的 LoopForge 合入锁 MCP 工具；本次仓库内仅此一个在途文档 PR，合并按串行单 PR 执行，未绕过 GitHub PR 直接写 `main`。GitHub 分支保护读取接口返回 403（token 无该 scope），未观察到必需检查；如仓库后续启用必需检查/评审，应按其结果重新验证。
+
+### 8.2 合并与远端核验证据
+
+| 检查 | 命令 / 方法 | 实际结果 |
+| --- | --- | --- |
+| 拉取远端 `main` | `git fetch origin main` | `005eb23..fa384fd  main -> origin/main` |
+| 远端 `main` 历史 | `git log --oneline --decorate origin/main -5` | `fa384fd … (#2)` → `68dd04e` → `2a55a71` → `005eb23` → `7e73c78` |
+| 合并提交进入 `main` | `git merge-base --is-ancestor fa384fdf… origin/main` | 退出码 0（是祖先） |
+| PR head 进入 `main` | `git merge-base --is-ancestor 68dd04e3… origin/main` | 退出码 0（是祖先） |
+| 归档内容提交进入 `main` | `git merge-base --is-ancestor 2a55a71… origin/main` | 退出码 0（是祖先） |
+| 归档文件哈希 | `git show origin/main:docs/requirement-1/<file> \| sha256sum` | `requirement.md` `662bb776…`；`design.md` `28fcf9dd…`；`review.md` `b00e5466…`；`decisions.md` `5ad65cd5…`；`delivery.md` `d08e2295…`（合并前快照） |
+| PR 状态 | `GET /repos/SeanYoung-yd/test/pulls/2` | `state=closed`、`merged=true`、`merge_commit_sha=fa384fdf…`、`head=68dd04e3…`、`base=main` |
+| 上线 | 不适用 | 无部署步骤、无环境变更 |
 
 ## 9. 待接手事项
 
+> 已完成的合并动作：PR #2 合并、`origin/main` 核验（证据见 §8.2）。以下为仍需接手的事项。
+
 | 优先级 | 事项 | 负责人 / 角色 | 完成判据 |
 | --- | --- | --- | --- |
-| P0 | 合并 PR #2 并核验远端 `main` | 交付归档 / 自动合并节点 / 仓库管理员 | PR 合并提交进入 `origin/main`；记录合并 SHA；CI/评审/分支保护通过（如仓库要求） |
 | P0 | 产品确认 U-01..U-11 | 产品负责人（U-02/U-03 联安全/法务；U-04/U-10 联运维；U-06..U-09/U-11 联业务/技术） | 每项形成 D-xx 已生效裁决，或明确不适用；不得把设计默认当已确认 |
 | P0 | N-14：已履约完成合同是否允许终止/解除变更 | 产品负责人 + 业务/技术负责人 | 明确放开或限制变更类型；如需限制，补裁决与 AC，不能只靠 A-38 设计默认 |
 | P1 | 按 239 条 AC（213 FR AC + 26 AC-D）执行测试与 UAT | 测试 / 业务验收人 | 按 AC 逐条留证；二期 12 条不在一期验收；不得以本文件替代测试报告 |
@@ -264,5 +284,5 @@
 1. 本文件只记录本运行实际完成的工作与可核对证据；未把“设计文本闭环”写成“已实现/已测试/已验收/已上线”。
 2. 未泄露任何凭据、令牌、内网地址或个人敏感信息；文档使用相对路径，未写入主机绝对路径。
 3. 人工门禁批准不等同于业务 UAT；D-001..D-010 是平台裁决，U-01..U-11 仍是待确认事项，二者不得混同。
-4. 本次交付为**文档交付**：PR #2 已创建；合并与远端 `main` 核验按 §8.1 执行，结果回填根目录终稿；上线不适用。
+4. 本次交付为**文档交付**：PR #2 已创建并合并（合并提交 `fa384fdf…`），`origin/main` 已核验；上线不适用。
 5. 归档副本与根目录副本在合并前内容一致；合并后根目录终稿会增加合并提交 SHA 与远端核验结果，归档副本保留合并前快照，阅读时以根目录终稿为最终交付记录。
