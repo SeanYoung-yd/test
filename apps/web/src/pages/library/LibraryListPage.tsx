@@ -85,10 +85,12 @@ export function LibraryListPage() {
 
   const toggleStatus = async (item: LibraryItem) => {
     setPending(true);
+    // mock 会原地修改同一个对象，必须在 await 前缓存原状态，否则 Toast 文案会反向。
+    const wasEnabled = item.status === 'ENABLED';
     try {
-      await libraryApi.setStatus(kind, item.id, item.status === 'ENABLED' ? 'DISABLED' : 'ENABLED');
+      await libraryApi.setStatus(kind, item.id, wasEnabled ? 'DISABLED' : 'ENABLED');
       await queryClient.invalidateQueries({ queryKey: qk.library(kind, filters) });
-      success(item.status === 'ENABLED' ? '已停用，起草页将不再可选' : '已启用');
+      success(wasEnabled ? '已停用，起草页将不再可选' : '已启用');
     } catch (cause) {
       error(cause instanceof Error ? cause.message : '状态更新失败');
     } finally {

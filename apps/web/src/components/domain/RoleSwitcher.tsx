@@ -19,13 +19,19 @@ export function RoleSwitcher({ compact = false }: { compact?: boolean }) {
 
   const onChange = async (roleKey: DemoRoleKey) => {
     if (roleKey === currentRole && me?.userId === ROLE_DEFINITIONS[roleKey].userId) return;
+    // 管理员 -> 非管理员：必须在提交新身份前离开 /admin。
+    // 否则 AdminGuard 会先于切换完成后的导航看到非管理员 me，将页面重定向到 /403。
+    const leavingAdmin = Boolean(me?.isAdmin) && roleKey !== 'admin';
+    if (leavingAdmin && window.location.pathname.startsWith('/admin')) {
+      navigate('/workbench', { replace: true });
+    }
     try {
       const next = await switchRole(roleKey);
       success(`已切换为：${ROLE_DEFINITIONS[roleKey].label}（演示）`);
       if (next.isAdmin && !window.location.pathname.startsWith('/admin')) {
-        navigate('/admin/members');
+        navigate('/admin/members', { replace: true });
       } else if (!next.isAdmin && window.location.pathname.startsWith('/admin')) {
-        navigate('/workbench');
+        navigate('/workbench', { replace: true });
       }
     } catch {
       error('切换角色失败，已保留当前角色');
