@@ -134,7 +134,7 @@ const RESOURCE_CONFIG: Record<AdminResource, { title: string; description: strin
       { key: 'name', label: '姓名', render: (row) => <span className="font-medium text-ink">{String(row.name)}</span> },
       { key: 'username', label: '登录名', render: (row) => <span className="font-mono text-xs">{String(row.username)}</span> },
       { key: 'email', label: '邮箱 / 手机', render: (row) => <div><p className="text-xs">{String(row.email ?? '')}</p><p className="text-xs text-ink-secondary">{String(row.phone ?? '')}</p></div> },
-      { key: 'orgs', label: '组织', render: (row) => <span className="text-xs text-ink-secondary">{Array.isArray(row.orgIds) ? (row.orgIds as string[]).join('、') : '—'}</span> },
+      { key: 'orgs', label: '组织', render: (row) => <span className="text-xs text-ink-secondary">{Array.isArray(row.orgNames) ? (row.orgNames as string[]).join('、') : Array.isArray(row.orgIds) ? (row.orgIds as string[]).join('、') : '—'}</span> },
       { key: 'roles', label: '角色', render: (row) => <span className="text-xs">{Array.isArray(row.roleNames) ? (row.roleNames as string[]).join('、') : '—'}</span> },
       { key: 'status', label: '状态', render: (row) => <Badge tone={row.status === 'ACTIVE' ? 'success' : 'neutral'}>{row.status === 'ACTIVE' ? '启用' : '停用'}</Badge> },
       { key: 'pendingTodoCount', label: '未完成待办', align: 'right', render: (row) => String(row.pendingTodoCount ?? 0) },
@@ -477,6 +477,15 @@ export function AdminCrudPage({ resource }: { resource: AdminResource }) {
   };
 
   const columns: Column<Row>[] = config.columns.map((column) => ({ key: column.key, header: column.label, align: column.align ?? (column.key.includes('Count') ? 'right' : undefined), render: column.render }));
+  const rows = useMemo(() => {
+    const items = listQuery.data?.items ?? [];
+    if (resource !== 'members') return items;
+    const names = new Map((orgsQuery.data ?? []).map((org) => [org.id, org.name]));
+    return items.map((row) => ({
+      ...row,
+      orgNames: Array.isArray(row.orgIds) ? (row.orgIds as string[]).map((id) => names.get(id) ?? id) : [],
+    }));
+  }, [resource, listQuery.data, orgsQuery.data]);
 
   return (
     <>
@@ -488,11 +497,11 @@ export function AdminCrudPage({ resource }: { resource: AdminResource }) {
           <span className="ml-auto text-xs text-ink-secondary">共 {listQuery.data?.total ?? 0} 条 · 保存后立即生效（mock）</span>
         </div>
         <div className="p-3 md:p-4">
-          <AsyncBoundary loading={listQuery.isLoading} error={listQuery.error} onRetry={() => { void listQuery.refetch(); }} empty={(listQuery.data?.items.length ?? 0) === 0} skeleton={<TableSkeleton rows={6} columns={6} />}>
+          <AsyncBoundary loading={listQuery.isLoading} error={listQuery.error} onRetry={() => { void listQuery.refetch(); }} empty={rows.length === 0} skeleton={<TableSkeleton rows={6} columns={6} />}>
             <DataTable
               caption={`${config.title}列表`}
               columns={columns}
-              rows={listQuery.data?.items ?? []}
+              rows={rows}
               rowKey={(row) => String(row.id)}
               rowActions={(row) => (
                 <>

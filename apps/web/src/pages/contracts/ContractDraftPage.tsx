@@ -4,7 +4,7 @@ import { Controller, useForm } from 'react-hook-form';
 import type { Path } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, FileText, ListPlus, Pencil, Plus, Save, Send, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Eye, FileText, ListPlus, Pencil, Plus, Save, Send, Trash2, Wand2 } from 'lucide-react';
 import Decimal from 'decimal.js';
 import { ApiError, approvalsApi, contractsApi, libraryApi, metaApi, reviewsApi } from '@/api';
 import type { FileRef, FormValue, PerformancePlanDraft, UserRef } from '@/api/types';
@@ -19,6 +19,8 @@ import { StatusBadge } from '@/components/ui/Badge';
 import { DetailSkeleton, EmptyState, ErrorState } from '@/components/feedback/States';
 import { Card, SectionCard } from '@/components/ui/Card';
 import { DEFAULT_FORM_SCHEMA, DEFAULT_FORM_VALUES, contractSchema } from '@/domain/contractForm';
+import { composeContractBody } from '@/domain/contractBody';
+import { cn } from '@/lib/utils';
 import type { ContractFormValues } from '@/domain/contractForm';
 import { calcAmounts, formatMoney, sumMoney, toRatioPercent } from '@/domain/money';
 import { describeErrorText } from '@/domain/apiError';
@@ -61,7 +63,9 @@ export function ContractDraftPage() {
   const [mainFile, setMainFile] = useState<FileRef | null>(null);
   const [attachments, setAttachments] = useState<FileRef[]>([]);
   const [plans, setPlans] = useState<PerformancePlanDraft[]>([]);
-  const [mode, setMode] = useState<'form' | 'compact'>('form');
+  const [viewMode, setViewMode] = useState<'editor' | 'form'>('editor');
+  const [bodyDraft, setBodyDraft] = useState(() => composeContractBody({ formData: DEFAULT_FORM_VALUES as unknown as Record<string, unknown> }));
+  const [bodyDirty, setBodyDirty] = useState(false);
   const [localDirty, setLocalDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -97,6 +101,7 @@ export function ContractDraftPage() {
     reset,
     control,
     watch,
+    getValues,
     formState: { errors, isDirty },
   } = useForm<ContractFormValues>({
     resolver: zodResolver(contractSchema),
@@ -111,6 +116,7 @@ export function ContractDraftPage() {
   const formSchema = contract?.formSchema ?? DEFAULT_FORM_SCHEMA;
   const amount = watch('amount');
   const taxRate = watch('taxRate');
+  const selectedTypeName = typesQuery.data?.find((type) => type.id === typeId)?.name;
 
   useEffect(() => {
     if (!typesQuery.data || typesQuery.data.length === 0) return;
@@ -126,6 +132,14 @@ export function ContractDraftPage() {
     setPlans(contract.plans);
     setMainFileSource(contract.mainFile ? 'UPLOAD' : 'TEMPLATE');
     reset(contract.formData as unknown as ContractFormValues);
+    setBodyDraft(contract.body ?? composeContractBody({
+      formData: contract.formData as unknown as Record<string, unknown>,
+      typeName: contract.typeName,
+      orgName: contract.orgName,
+      mainFileName: contract.mainFile?.name,
+      plans: contract.plans,
+    }));
+    setBodyDirty(false);
   }, [contract, reset]);
 
   useEffect(() => {
@@ -164,10 +178,23 @@ export function ContractDraftPage() {
     }
   };
 
+  const buildBody = (options?: { templateName?: string; templateBody?: string; mainFileName?: string; orgName?: string; typeName?: string }) => composeContractBody({
+    formData: getValues() as unknown as Record<string, unknown>,
+    typeName: options?.typeName ?? selectedTypeName,
+    orgName: options?.orgName ?? selectedOrg?.name,
+    templateName: options?.templateName,
+    templateBody: options?.templateBody,
+    mainFileName: options?.mainFileName ?? mainFile?.name,
+    plans,
+  });
+
   const chooseTemplate = (nextId: string) => {
     setTemplateId(nextId);
     const template = authorizedTemplates.find((item) => item.id === nextId);
     setMainFile(template?.mainFile ?? null);
+    if (!bodyDirty) {
+      setBodyDraft(buildBody({ templateName: template?.name, templateBody: template?.body, mainFileName: template?.mainFile?.name }));
+    }
     markDirty();
   };
 
@@ -175,6 +202,32 @@ export function ContractDraftPage() {
     setMainFileSource(source);
     setMainFile(null);
     setTemplateId('');
+    if (!bodyDirty) {
+      setBodyDraft(composeContractBody({
+        formData: getValues() as unknown as Record<string, unknown>,
+        typeName: selectedTypeName,
+        orgName: selectedOrg?.name,
+        mainFileName: source === 'UPLOAD' ? '待上传主合同' : undefined,
+        plans,
+      }));
+    }
+    markDirty();
+  };
+
+  const regenerateBody = () => {
+    setBodyDraft(buildBody({
+      templateName: selectedTemplate?.name,
+      templateBody: selectedTemplate?.body,
+      mainFileName: mainFile?.name,
+    }));
+    setBodyDirty(false);
+    markDirty();
+    success('已按当前表单、模板与履约计划重新生成演示正文');
+  };
+
+  const onBodyChange = (value: string) => {
+    setBodyDraft(value);
+    setBodyDirty(true);
     markDirty();
   };
 
@@ -212,6 +265,7 @@ export function ContractDraftPage() {
           mainFile: mainFile ?? undefined,
           attachments,
           plans,
+          body: bodyDraft,
           version: options?.version ?? contract.lockVersion,
         });
         queryClient.setQueryData(qk.contract(contract.id), updated);
@@ -233,6 +287,7 @@ export function ContractDraftPage() {
         attachments,
         formData,
         plans,
+        body: bodyDraft,
       });
       await queryClient.invalidateQueries({ queryKey: ['contracts'] });
       await queryClient.invalidateQueries({ queryKey: ['dashboard'] });
@@ -266,6 +321,14 @@ export function ContractDraftPage() {
       setMainFile(latest.mainFile);
       setAttachments(latest.attachments);
       setPlans(latest.plans);
+      setBodyDraft(latest.body ?? composeContractBody({
+        formData: latest.formData as unknown as Record<string, unknown>,
+        typeName: latest.typeName,
+        orgName: latest.orgName,
+        mainFileName: latest.mainFile?.name,
+        plans: latest.plans,
+      }));
+      setBodyDirty(false);
       reset(latest.formData as unknown as ContractFormValues);
       justSavedRef.current = true;
       setLocalDirty(false);
@@ -293,6 +356,7 @@ export function ContractDraftPage() {
         mainFile: mainFile ?? undefined,
         attachments,
         plans,
+        body: bodyDraft,
         version: latest.lockVersion,
       });
       queryClient.setQueryData(qk.contract(contract.id), updated);
@@ -527,7 +591,24 @@ export function ContractDraftPage() {
         breadcrumb={[{ label: '工作台', to: '/workbench' }, { label: '我的合同', to: '/contracts' }, ...(isEdit ? [{ label: contract?.contractNo ?? '合同', to: `/contracts/${id}` }] : []), { label: isEdit ? '起草详情' : '新建' }]}
         actions={(
           <>
-            <Button variant="secondary" onClick={() => setMode(mode === 'form' ? 'compact' : 'form')} icon={<FileText className="h-4 w-4" aria-hidden="true" />}>{mode === 'form' ? '切换紧凑模式' : '切换表单模式'}</Button>
+            <div role="group" aria-label="起草视图切换" className="inline-flex items-center rounded-control border border-line bg-surface p-0.5">
+              <button
+                type="button"
+                aria-pressed={viewMode === 'editor'}
+                onClick={() => setViewMode('editor')}
+                className={cn('inline-flex h-8 items-center gap-1.5 rounded-[6px] px-2.5 text-xs font-medium transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700', viewMode === 'editor' ? 'bg-info-bg text-brand-700' : 'text-ink-secondary hover:text-ink')}
+              >
+                <FileText className="h-4 w-4" aria-hidden="true" />编辑器
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'form'}
+                onClick={() => setViewMode('form')}
+                className={cn('inline-flex h-8 items-center gap-1.5 rounded-[6px] px-2.5 text-xs font-medium transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700', viewMode === 'form' ? 'bg-info-bg text-brand-700' : 'text-ink-secondary hover:text-ink')}
+              >
+                <Eye className="h-4 w-4" aria-hidden="true" />表单
+              </button>
+            </div>
             <Button onClick={() => { void onSave(); }} loading={saving} disabled={readonly} icon={<Save className="h-4 w-4" aria-hidden="true" />}>保存草稿</Button>
           </>
         )}
@@ -551,7 +632,36 @@ export function ContractDraftPage() {
 
       <PageBody className="pb-24 md:pb-4">
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-          <div className={mode === 'form' ? 'min-w-0 space-y-4 xl:col-span-8' : 'min-w-0 space-y-3 xl:col-span-8'}>
+          <div className="min-w-0 space-y-4 xl:col-span-8">
+            {viewMode === 'editor' ? (
+              <SectionCard
+                title="合同正文（演示）"
+                description="编辑器模式：左侧编辑纯文本正文，右侧实时预览；不解析 Word/PDF，不渲染 HTML。"
+                id="section-body"
+                actions={<Button size="sm" variant="secondary" onClick={regenerateBody} disabled={readonly} icon={<Wand2 className="h-4 w-4" aria-hidden="true" />}>按表单重新生成</Button>}
+              >
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="min-w-0">
+                    <Textarea
+                      label="正文内容"
+                      value={bodyDraft}
+                      onChange={(event) => onBodyChange(event.target.value)}
+                      rows={18}
+                      maxLength={20000}
+                      disabled={readonly}
+                      hint={`${bodyDraft.length} 字 · 支持纯文本；保存草稿时一并保存`}
+                    />
+                    <p className="mt-2 text-xs text-ink-secondary">正文初始内容由表单字段、模板摘要与履约计划生成，可手动修改；切换“表单”模式不会丢失未保存内容。</p>
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-ink">正文预览</h3>
+                    <article aria-label="合同正文预览" className="mt-2 max-h-[430px] overflow-auto whitespace-pre-wrap rounded-control border border-line bg-subtle p-4 text-sm leading-7 text-ink">
+                      {bodyDraft || '暂无正文内容，请在上方编辑或点击“按表单重新生成”。'}
+                    </article>
+                  </div>
+                </div>
+              </SectionCard>
+            ) : null}
             <SectionCard title="合同类型与组织" description="合同分类固定为普通合同；变更能力为 P1，本期未开放" id="section-type">
               <div className="grid gap-4 md:grid-cols-2">
                 <Select label="合同类型" required value={typeId} onChange={(event) => { setTypeId(event.target.value); markDirty(); }} options={(typesQuery.data ?? []).map((type) => ({ value: type.id, label: type.name }))} placeholder="请选择合同类型" disabled={readonly} />
@@ -610,7 +720,7 @@ export function ContractDraftPage() {
                   <fieldset key={section.key} className="mb-5 last:mb-0" disabled={readonly}>
                     <legend className="mb-2 text-sm font-semibold text-ink">{section.title}</legend>
                     {section.description ? <p className="mb-2 text-xs text-ink-secondary">{section.description}</p> : null}
-                    <div className={mode === 'form' ? 'grid gap-4 md:grid-cols-2' : 'space-y-3'}>
+                    <div className={viewMode === 'editor' ? 'grid gap-4 md:grid-cols-2' : 'space-y-3'}>
                       {section.fields.filter((field) => !field.hidden).map((field) => (
                         <div key={field.key} className={field.type === 'TEXTAREA' ? 'md:col-span-2' : undefined}>{renderField(field)}</div>
                       ))}

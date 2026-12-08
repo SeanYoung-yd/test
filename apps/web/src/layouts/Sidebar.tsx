@@ -95,9 +95,9 @@ export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
     staleTime: 15000,
   });
 
-  // 管理员保留工作台/任务中心/消息入口（“我的合同”因无 contract:read 由权限过滤隐藏），再追加管理后台。
+  // 管理员保留工作台/任务中心/消息/知识库入口（“我的合同”因无 contract:read 由权限过滤隐藏），再追加管理后台。
   const visibleGroups = groups.filter((group) => {
-    if (isAdmin) return group.title === undefined || group.title === '管理后台';
+    if (isAdmin) return group.title === undefined || group.title === '知识库' || group.title === '管理后台';
     if (group.adminOnly) return false;
     return true;
   });

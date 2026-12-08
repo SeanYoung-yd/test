@@ -174,6 +174,8 @@ export interface ContractDetail extends ContractSummary {
   attachments: FileRef[];
   formSchema: FormSchema;
   formData: FormValues;
+  /** 合同正文纯文本（演示用；不解析 Word/PDF 文件）。 */
+  body?: string;
   plans: PerformancePlanDraft[];
   permissions: string[];
   timeline: TimelineNode[];

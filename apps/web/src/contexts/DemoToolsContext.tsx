@@ -37,13 +37,13 @@ export function DemoToolsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const reset = useCallback(async () => {
-    await demoApi.reset();
+    const result = await demoApi.reset();
     setConfig({
       delayMode: 'NORMAL',
       delayMs: 300,
       fault: 'NONE',
       offline: false,
-      seedVersion: '2026-12-08.5',
+      seedVersion: result.seedVersion,
       mockMode: true,
     });
   }, []);

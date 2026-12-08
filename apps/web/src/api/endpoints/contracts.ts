@@ -28,6 +28,7 @@ export interface CreateContractRequest {
   attachments: FileRef[];
   formData: FormValues;
   plans: PerformancePlanDraft[];
+  body?: string;
 }
 
 export interface UpdateContractRequest {
@@ -37,6 +38,7 @@ export interface UpdateContractRequest {
   mainFile?: FileRef;
   attachments?: FileRef[];
   plans?: PerformancePlanDraft[];
+  body?: string;
   version: number;
 }
 

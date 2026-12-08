@@ -33,6 +33,7 @@ import type {
 import type { DemoUser, MockDb } from './db';
 import { SEED_VERSION } from '@/domain/constants';
 import { calcAmounts } from '@/domain/money';
+import { composeContractBody } from '@/domain/contractBody';
 
 const AT = '2026-12-08T09:00:00+08:00';
 
@@ -286,6 +287,15 @@ function buildContracts(): ContractDetail[] {
   return contractNames.map((item, index) => {
     const main = mainFileFor(index + 1);
     const attachments = [attachmentFor(index + 1, 1), attachmentFor(index + 1, 2, index === 22)];
+    const data = formData(item.name, item.counterparty, item.amount, index === 0 ? '0.1300' : '0.0600');
+    const plans = plansByContract[item.id] ?? [];
+    const body = composeContractBody({
+      formData: data as unknown as Record<string, unknown>,
+      typeName: item.type,
+      orgName: '华北事业部',
+      mainFileName: main.name,
+      plans,
+    });
     return {
       id: item.id,
       contractNo: item.no,
@@ -320,8 +330,9 @@ function buildContracts(): ContractDetail[] {
       mainFile: main,
       attachments,
       formSchema,
-      formData: formData(item.name, item.counterparty, item.amount, index === 0 ? '0.1300' : '0.0600'),
-      plans: plansByContract[item.id] ?? [],
+      formData: data,
+      body,
+      plans,
       permissions: [],
       timeline: buildTimeline(item.status, index + 1),
       lockVersion: 1,

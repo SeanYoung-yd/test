@@ -33,6 +33,7 @@ import { AsyncBoundary, DetailSkeleton, EmptyState, ErrorState, ForbiddenState, 
 import { evaluateAction } from '@/domain/capabilities';
 import type { ActionId } from '@/domain/capabilities';
 import { STAGE_LABELS } from '@/domain/contractStatus';
+import { composeContractBody } from '@/domain/contractBody';
 import { formatDate, formatDateTime } from '@/domain/format';
 import { hasPermission } from '@/domain/access';
 import { formatMoney, toRatioPercent } from '@/domain/money';
@@ -374,9 +375,9 @@ export function ContractDetailPage() {
 
         <Card>
           <div className="px-3 pt-2">
-            <Tabs label="合同详情标签页" value={activeTab} onChange={(key) => setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('tab', key); return next; })} items={DETAIL_TABS} />
+            <Tabs label="合同详情标签页" panelId="contract-detail" value={activeTab} onChange={(key) => setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('tab', key); return next; })} items={DETAIL_TABS} />
           </div>
-          <div className="p-3 md:p-4">
+          <div id={`contract-detail-${activeTab}`} role="tabpanel" aria-labelledby={`tab-${activeTab}`} tabIndex={0} className="p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700 md:p-4">
             {activeTab === 'body' ? (
               <div className="space-y-4">
                 {contract.mainFile ? (
@@ -392,8 +393,22 @@ export function ContractDetailPage() {
                   <EmptyState title="未上传主合同" description="起草阶段可上传 Word / PDF 主合同。" />
                 )}
                 {editable ? <FileUploader label="上传 / 替换主合同" files={contract.mainFile ? [contract.mainFile] : []} onChange={(files) => { void uploadMain(files); }} multiple={false} /> : null}
-                <div className="rounded-control border border-dashed border-line-strong bg-subtle p-6 text-sm text-ink-secondary">
-                  正文预览为安全占位：演示环境不解析 Word/PDF 内容，不渲染不可信 HTML。
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-ink">合同正文（演示）</h3>
+                    <span className="text-xs text-ink-secondary">纯文本演示正文，不渲染 HTML</span>
+                  </div>
+                  <article aria-label="合同正文" className="max-h-[520px] overflow-auto whitespace-pre-wrap rounded-control border border-line bg-subtle p-4 text-sm leading-7 text-ink">
+                    {contract.body
+                      ?? composeContractBody({
+                        formData: contract.formData as unknown as Record<string, unknown>,
+                        typeName: contract.typeName,
+                        orgName: contract.orgName,
+                        mainFileName: contract.mainFile?.name,
+                        plans: contract.plans,
+                      })}
+                  </article>
+                  <p className="text-xs text-ink-secondary">演示环境不解析 Word/PDF 文件内容；以上正文由表单字段与模板摘要生成，仅用于页面交互展示。</p>
                 </div>
               </div>
             ) : null}

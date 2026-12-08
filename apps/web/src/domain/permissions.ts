@@ -120,7 +120,8 @@ export const ROLE_DEFINITIONS: Record<DemoRoleKey, { label: string; userId: stri
       'performance:read',
       'performance:finish',
       'performance:plan:edit',
-      ...LIBRARY_READ,
+      // 演示环境允许起草人维护模板/条款/范本，便于在同一角色下走通“起草 → 引用模板”流程。
+      ...PERMISSIONS.library,
     ],
   },
   reviewer: {
@@ -215,6 +216,8 @@ export const ROLE_DEFINITIONS: Record<DemoRoleKey, { label: string; userId: stri
     dataScope: 'NONE',
     permissions: [
       ...PERMISSIONS.admin,
+      // 知识库管理并入管理员演示角色，避免演示角色清单超出任务书规定的 7 类。
+      ...PERMISSIONS.library,
       'admin:reference:read',
     ],
   },

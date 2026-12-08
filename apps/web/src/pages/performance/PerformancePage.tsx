@@ -18,6 +18,7 @@ import { AsyncBoundary, DetailSkeleton, EmptyState, ErrorState } from '@/compone
 import { calcAmounts, formatMoney, sumMoney, toRatioPercent } from '@/domain/money';
 import { formatDate, formatDateTime } from '@/domain/format';
 import { hasPermission } from '@/domain/access';
+import { describeErrorText } from '@/domain/apiError';
 import { qk } from '@/lib/queryKeys';
 import type { FileRef } from '@/api/types';
 
@@ -96,7 +97,7 @@ export function PerformancePage() {
       success(message);
       return true;
     } catch (cause) {
-      error(cause instanceof Error ? cause.message : '操作失败');
+      error(describeErrorText(cause));
       return false;
     } finally {
       setPending(false);

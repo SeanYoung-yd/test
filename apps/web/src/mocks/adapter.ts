@@ -532,6 +532,7 @@ function createContract(me: Me, raw: unknown): ContractDetail {
     attachments,
     formSchema: getDb().contracts[0].formSchema,
     formData,
+    body: typeof body.body === 'string' ? body.body : undefined,
     plans,
     permissions: me.permissions,
     timeline: [
@@ -580,6 +581,7 @@ function updateContract(me: Me, id: string, raw: unknown): ContractDetail {
     const amount = contract.formData.amount;
     if (typeof amount === 'string') contract.amount = amount;
   }
+  if (typeof body.body === 'string') contract.body = body.body;
   if (body.mainFile) contract.mainFile = body.mainFile as FileRef;
   if (Array.isArray(body.attachments)) contract.attachments = body.attachments as FileRef[];
   if (Array.isArray(body.plans)) contract.plans = body.plans as PerformancePlanDraft[];

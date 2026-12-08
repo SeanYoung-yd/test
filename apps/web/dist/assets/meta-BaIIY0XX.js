@@ -1,1 +1,0 @@
-import{e}from"./index-BbbQBJG5.js";const t={users(){return e("GET","/meta/users")},orgs(){return e("GET","/meta/orgs")},contractTypes(){return e("GET","/meta/contract-types")},performanceTypes(){return e("GET","/meta/performance-types")}};export{t as m};
